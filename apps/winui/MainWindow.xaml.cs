@@ -5,7 +5,7 @@ using Microsoft.Graphics.Canvas.UI.Xaml;
 using System.Diagnostics;
 using System.Numerics;
 using Windows.ApplicationModel.DataTransfer;
-using Windows.UI;
+using Color = Windows.UI.Color;
 using Windows.Graphics;
 using WinRT.Interop;
 using System.IO;
@@ -55,7 +55,7 @@ public sealed partial class MainWindow : Window
         Search.KeyDown+=(_,e)=>{if(e.Key==Windows.System.VirtualKey.Enter){SubmitSearch();e.Handled=true;}};
         Root.AddHandler(UIElement.KeyDownEvent,new KeyEventHandler(Key),true);
         Root.DragOver+=(_,e)=>{if(e.DataView.Contains(StandardDataFormats.StorageItems))e.AcceptedOperation=DataPackageOperation.Copy;};
-        Root.Drop+=async (_,e)=>{try{var paths=(await e.DataView.GetStorageItemsAsync()).Select(i=>i.Path).ToArray();Run(new{op="open",paths});}catch(Exception ex){Warn(ex.Message);}};
+        Root.Drop+=async (_,e)=>{if(!e.DataView.Contains(StandardDataFormats.StorageItems))return;try{var paths=(await e.DataView.GetStorageItemsAsync()).Select(i=>i.Path).ToArray();Run(new{op="open",paths});}catch(Exception ex){Warn(ex.Message);}};
         Prev.Click+=(_,_)=>Cmd("prev");Next.Click+=(_,_)=>Cmd("next");Play.Click+=(_,_)=>Run(new{op="toggle"});
         Stop.Click+=(_,_)=>Cmd("stop");Mute.Click+=(_,_)=>Run(new{op="mute"});
         Mix.Click+=(_,_)=>Shuffle();Loop.Click+=(_,_)=>Repeat();
@@ -154,9 +154,9 @@ public sealed partial class MainWindow : Window
         Mix.Opacity=shuffle=="off"?.52:1;Loop.Opacity=repeat=="off"?.52:1;
         Mix.Content=shuffle=="album"?"\uE93C":"\uE8B1";Loop.Content=repeat=="one"?"\uE8ED":"\uE8EE";
         ToolTipService.SetToolTip(Mix,"Aleatorio · "+shuffle);ToolTipService.SetToolTip(Loop,"Repetir · "+repeat);
-        Badge.Content=frame[73]==1?"●  BIT-PERFECT":state.B("bit")?"RUTA DE SEÑAL":"DSP 64";
+        Badge.Content=frame[73]==1?"●  BIT-PERFECT":state.B("bit")?"SIN VERIFICAR":"DSP 64";
         Badge.Foreground=frame[73]==1?Accent:Brush(dark?Colors.White:Colors.Black);
-        if(scan&&frame[75]==0&&page is "Inicio" or "Canciones" or "Álbumes" or "Carpetas")Go(page);
+        if(scan&&frame[75]==0&&page is "Inicio" or "Canciones" or "Álbumes" or "Artistas" or "Géneros" or "Carpetas")Go(page);
         scan=frame[75]!=0;Status.Text=wall.Elapsed.TotalSeconds<until?notice:scan?"Actualizando biblioteca…":state.S("status");
         if(page=="Reproducción")UpdateLyrics();
     }

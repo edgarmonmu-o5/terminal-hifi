@@ -144,7 +144,8 @@ public sealed partial class MainWindow
     async void SearchChanged()
     {
         if(page=="Paleta")return;
-        if(page is "Explorador" or "Carpetas"){BrowserRows();return;}
+        if(page=="Explorador"){BrowserRows();return;}
+        if(page=="Carpetas"){RootRows();return;}
         var term=Search.Text;int revision=++filterRevision;
         await Task.Delay(170);if(revision!=filterRevision||closing)return;
         if(term.Length==0){Go(page);return;}
@@ -283,14 +284,18 @@ public sealed partial class MainWindow
             var root=await pick.PickSingleFolderAsync();if(root!=null&&Cmd("root "+root.Path))Go(page);
         }catch(Exception e){Warn(e.Message);}
     }
+    void RootRows(){
+        var roots=config.GetProperty("roots").EnumerateArray().Select(x=>x.ToString());
+        Rows(roots.Where(p=>p.Contains(Search.Text,StringComparison.CurrentCultureIgnoreCase))
+            .Select(path=>new MusicRow{Name=path,Detail=path,Glyph="\uE8B7",Open=()=>OpenFolder(path)}));
+    }
     void Browse()
     {
         Tool("+ Raíz",AddRoot);
         Tool("Raíces",()=>{folder="";Go("Carpetas");});
-        if(page=="Carpetas"&&folder==""){
-            var roots=config.GetProperty("roots").EnumerateArray().Select(x=>x.ToString());
+        if(page=="Carpetas"){
             Tool("Abrir",()=>chosen?.Open?.Invoke());Tool("Escanear",()=>Cmd("scan"));
-            Rows(roots.Select(path=>new MusicRow{Name=path,Glyph="\uE8B7",Open=()=>OpenFolder(path)}));return;
+            RootRows();return;
         }
         Tool("+ Carpeta",()=>Prompt("Nueva carpeta dentro de la biblioteca","",name=>{
             if(name.IndexOfAny(Path.GetInvalidFileNameChars())>=0||name is "." or ".."){Warn("Nombre inválido");return;}

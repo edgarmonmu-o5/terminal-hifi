@@ -132,11 +132,11 @@ impl Lyrics {
             plain: text.into(),
         }
     }
+    pub fn active_index(&self, ms: u64) -> Option<usize> {
+        self.lines.partition_point(|(t, _)| *t <= ms).checked_sub(1)
+    }
     pub fn active_line(&self, ms: u64) -> Option<&str> {
-        self.lines
-            .partition_point(|(t, _)| *t <= ms)
-            .checked_sub(1)
-            .map(|i| self.lines[i].1.as_str())
+        self.active_index(ms).map(|i| self.lines[i].1.as_str())
     }
     pub fn load(path: &Path) -> Self {
         use lofty::prelude::{ItemKey, TaggedFileExt};

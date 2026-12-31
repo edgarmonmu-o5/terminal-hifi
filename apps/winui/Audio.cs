@@ -11,7 +11,7 @@ public sealed partial class MainWindow
         switch(k){
             case VirtualKey.X:Run(new{op="eq"});Go(page);break;
             case VirtualKey.Number0:case VirtualKey.NumberPad0:Run(new{op="reset"});Go(page);break;
-            case VirtualKey.Up:case VirtualKey.Down:bands[selectedBand].Value+=k==VirtualKey.Up?.5:-.5;break;
+            case VirtualKey.Up:case VirtualKey.Down:bands[selectedBand].Value=Math.Clamp(bands[selectedBand].Value+(k==VirtualKey.Up?.5:-.5),-12,12);break;
             default:selectedBand=Math.Clamp(selectedBand+(k==VirtualKey.Left?-1:1),0,14);
                 for(int i=0;i<15;i++)bands[i].Opacity=i==selectedBand?1:.68;break;
         }
@@ -28,7 +28,9 @@ public sealed partial class MainWindow
     static StackPanel Line(params UIElement[] items){var r=Horizontal();foreach(var c in items)r.Children.Add(c);return r;}
     static ScrollViewer Pan(UIElement child)=>new(){Content=child,HorizontalScrollMode=ScrollMode.Enabled,HorizontalScrollBarVisibility=ScrollBarVisibility.Auto,VerticalScrollMode=ScrollMode.Disabled,VerticalScrollBarVisibility=ScrollBarVisibility.Disabled};
     void Output(StackPanel sheet){
-        var devices=Core.Get("devices").EnumerateArray().ToList();
+        var devices=new List<JsonElement>();
+        try { devices.AddRange(Core.Get("devices").EnumerateArray()); }
+        catch(InvalidOperationException e){sheet.Children.Add(Label("Salida de audio no disponible · "+e.Message));}
         int active=devices.FindIndex(d=>d.S("id")==config.S("device"))+1;
         var selector=Choice(devices.Select(d=>d.S("name")).Prepend("Predeterminado del sistema"),active);
         selector.SelectionChanged+=(_,_)=>{int i=selector.SelectedIndex;if(i>=0)Run(new{op="device",text=i==0?"":devices[i-1].S("id")});};
@@ -51,7 +53,7 @@ public sealed partial class MainWindow
         }
         var pre=Number("Preamp · dB",eq.GetProperty("preamp").GetDouble(),-36,18);
         var q=Number("Q",eq.GetProperty("q").GetDouble(),.05,50,.05);
-        Section(sheet,"Ecualizador · 15 bandas",Pan(Line(ButtonFor(state.B("eq")?"Bypass · X":"Activar · X",()=>EqKey(VirtualKey.X)),
+        Section(sheet,"Ecualizador · 15 bandas",Pan(Line(ButtonFor(eq.B("enabled")&&!config.B("bit_perfect")?"Bypass · X":"Activar · X",()=>EqKey(VirtualKey.X)),
             ButtonFor("Restablecer · 0",()=>EqKey(VirtualKey.Number0)),ButtonFor("Plano",()=>{Cmd("flat");Go(page);}),
             ButtonFor("Importar AutoEq",()=>PickFile("apo",".txt")))),Pan(strip),
             Pan(Line(pre,q,ButtonFor("Aplicar",()=>{Cmd("preamp "+N(pre.Value));Cmd("q "+N(q.Value));}))));

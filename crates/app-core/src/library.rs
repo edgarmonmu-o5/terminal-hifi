@@ -21,6 +21,7 @@ pub struct Panel {
     pub message: String,
     pub lyrics: Lyrics,
     pub line: String,
+    pub line_index: Option<usize>,
     lyrics_for: Option<PathBuf>,
     text: Option<Receiver<Lyrics>>,
     scan: Option<Scan>,
@@ -194,6 +195,7 @@ impl App {
                 .as_ref()
                 .map_or(0, |p| (p.position_secs() * 1000.) as u64)
                 .saturating_add(e.source.start75.saturating_mul(1000) / 75);
+            self.library.line_index = self.library.lyrics.active_index(ms);
             self.library.line = self
                 .library
                 .lyrics

@@ -83,16 +83,18 @@ public sealed partial class MainWindow
             var lyrics=Core.Get("lyrics");var timed=lyrics.GetProperty("lines");
             lines=timed.EnumerateArray().Select(x=>x[1].ToString()).ToArray();
             bool missing=lines.Length==0&&lyrics.S("plain")=="";
+            if(missing&&lyricsKey=="pending")return;
             lyricsKey=missing?"pending":key;activeLine=-1;lyricsList.Items.Clear();
             var shown=missing?new[]{"Sin letra disponible","Coloca un archivo .lrc junto a la canción."}:lines.Length==0?lyrics.S("plain").Split('\n'):lines;
             foreach(string line in shown){
                 var t=Label(line,22,true);t.Margin=new Thickness(0,9,0,9);t.Opacity=lines.Length==0?.85:.48;lyricsList.Items.Add(t);
             }
         }
-        int index=Array.FindIndex(lines,t=>t==state.S("line"));
-        if(index<0||index==activeLine)return;
+        int index=int.TryParse(state.S("lineIndex"),out var at)?at:-1;
+        if(index>=lines.Length||index==activeLine)return;
         if(activeLine>=0&&lyricsList.Items[activeLine] is TextBlock prior){prior.Opacity=.48;prior.FontSize=22;prior.ClearValue(TextBlock.ForegroundProperty);}
-        activeLine=index;var current=(TextBlock)lyricsList.Items[index];current.Opacity=1;current.Foreground=Accent;current.FontSize=29;
+        activeLine=index;if(index<0)return;
+        var current=(TextBlock)lyricsList.Items[index];current.Opacity=1;current.Foreground=Accent;current.FontSize=29;
         lyricsList.ScrollIntoView(current,ScrollIntoViewAlignment.Leading);Reveal(current);
     }
     async void Signal()
@@ -107,9 +109,14 @@ public sealed partial class MainWindow
     }
     void Key(object sender,KeyRoutedEventArgs e)
     {
-        if(dialog||e.OriginalSource is TextBox or PasswordBox or NumberBox)return;
+        if(dialog)return;
         var focused=FocusManager.GetFocusedElement(Root.XamlRoot);
-        if(focused is TextBox or PasswordBox or NumberBox)return;
+        if(focused==Search&&e.Key==VirtualKey.Escape){
+            if(page=="Paleta")Go(previous);
+            else{Search.Text="";Palette.Focus(FocusState.Programmatic);}
+            e.Handled=true;return;
+        }
+        if(focused is TextBox or PasswordBox or NumberBox||e.OriginalSource is TextBox or PasswordBox or NumberBox)return;
         var k=e.Key;
         bool ctrl=(Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control)&Windows.UI.Core.CoreVirtualKeyStates.Down)!=0;
         if(ctrl&&k!=VirtualKey.C)return;
