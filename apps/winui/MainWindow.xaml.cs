@@ -40,7 +40,8 @@ public sealed partial class MainWindow : Window
     static readonly SemaphoreSlim workers=new(3);
     public MainWindow()
     {
-        InitializeComponent();
+        Title="Terminal Hi-Fi";
+        LoadLayout();
         // Activate Win2D through its C# projection in unpackaged builds.
         Wash=new CanvasControl();Mini=new CanvasControl();
         Wash.Draw+=DrawWash;Mini.Draw+=DrawMeters;

@@ -178,14 +178,7 @@ impl WasapiBackend {
     pub fn new() -> Self {
         Self
     }
-}
-
-impl AudioBackend for WasapiBackend {
-    fn name(&self) -> &'static str {
-        "WASAPI Exclusivo"
-    }
-
-    fn list_devices(&self) -> Result<Vec<DeviceInfo>> {
+    fn endpoints() -> Result<Vec<DeviceInfo>> {
         init_com_mta();
 
         let enumerator = DeviceEnumerator::new().map_err(map_wasapi_err)?;
@@ -216,9 +209,29 @@ impl AudioBackend for WasapiBackend {
             });
         }
 
-        #[cfg(feature = "asio")]
-        devices.extend(super::asio::windows::devices());
         Ok(devices)
+    }
+}
+
+impl AudioBackend for WasapiBackend {
+    fn name(&self) -> &'static str {
+        "WASAPI Exclusivo"
+    }
+
+    fn list_devices(&self) -> Result<Vec<DeviceInfo>> {
+        let endpoints = Self::endpoints();
+        #[cfg(feature = "asio")]
+        {
+            // ASIO-only DACs can still work if the Windows Audio service
+            // is stopped or the endpoint enumerator is unavailable.
+            let mut asio = super::asio::windows::devices();
+            if !asio.is_empty() {
+                let mut devices = endpoints.unwrap_or_default();
+                devices.append(&mut asio);
+                return Ok(devices);
+            }
+        }
+        endpoints
     }
 
     fn open(&mut self, req: &StreamRequest, src: RenderSource) -> Result<Box<dyn OutputStream>> {

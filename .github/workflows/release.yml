@@ -48,6 +48,13 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup update stable --no-self-update
+      - name: Negociación ASIO con controlador simulado x64
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%i"
+          call "%VSROOT%\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64
+          cl /nologo /std:c++17 /EHsc crates\audio-core\cpp\asio_test.cpp ole32.lib advapi32.lib user32.lib /Fe:asio_test.exe || exit /b 1
+          asio_test.exe
       - name: Compilar DLL, terminal y WinUI, abrir vistas de prueba
         shell: pwsh
         run: |

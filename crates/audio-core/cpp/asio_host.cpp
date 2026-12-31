@@ -9,7 +9,7 @@
 #include <cstring>
 #include <new>
 
-namespace {
+namespace thfi_asio {
 #pragma pack(push,4)
 struct Channel {long channel,input,active,group,type; char label[32];};
 struct Buffer {long input,channel;void* bank[2];};
@@ -20,6 +20,7 @@ struct Callbacks {
  void* (*time)(void*,long,long);
 };
 struct Format {long kind; char reserved[508];};
+#pragma pack(pop)
 // Methods must follow the Windows ASIO driver vtable order after IUnknown.
 struct Driver: IUnknown {
  virtual long init(void*)=0;
@@ -44,13 +45,16 @@ struct Driver: IUnknown {
  virtual long future(long,void*)=0;
  virtual long ready()=0;
 };
-#pragma pack(pop)
+}
+using namespace thfi_asio;
+namespace {
 using Render=void(*)(void*,void**);
 struct Host {
  Driver* driver=nullptr;
  std::array<Buffer,32> buffers{};
  Callbacks cb{};
  long count=0;
+ double current_rate=0;
  bool allocated=false,running=false,notify=false;
  std::atomic_bool reset{false};
  void* ctx=nullptr;
@@ -59,7 +63,8 @@ struct Host {
 std::atomic<Host*> active{nullptr};
 std::atomic<unsigned> users{0};
 std::atomic_flag busy=ATOMIC_FLAG_INIT;
-static_assert(std::atomic<Host*>::is_always_lock_free && std::atomic<unsigned>::is_always_lock_free);
+static_assert(sizeof(Channel)==52 && sizeof(Buffer)==24 && sizeof(Format)==512);
+static_assert(std::atomic_bool::is_always_lock_free && std::atomic<Host*>::is_always_lock_free && std::atomic<unsigned>::is_always_lock_free);
 void swap(long half,long){
  if(half<0||half>1)return;
  ++users;
@@ -73,7 +78,11 @@ void swap(long half,long){
  }
  --users;
 }
-void changed(double){++users;if(auto h=active.load())h->reset.store(true);--users;}
+void changed(double hz){
+ ++users;
+ if(auto h=active.load();h && h->current_rate!=hz)h->reset.store(true);
+ --users;
+}
 long message(long op,long value,void*,double*){
  if(op==1)return value==2||value==3||value==4||value==5;
  if(op==2)return 2;
@@ -109,13 +118,8 @@ extern "C" void th_asio_close(Host* h){
  delete h;
  CoUninitialize();
 }
-extern "C" Host* th_asio_open(const wchar_t* name,long channels,long hz,long dsd,long* frames,long* type,long* stage){
- *stage=1;
- CLSID id;if(channels<1||channels>32||!clsid(name,id)||FAILED(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED)))return nullptr;
- auto h=new(std::nothrow) Host;
- if(!h){CoUninitialize();return nullptr;}
+static Host* configure(Host* h,long channels,long hz,long dsd,long* frames,long* type,long* stage){
  auto fail=[&](long s)->Host*{*stage=s;th_asio_close(h);return nullptr;};
- if(FAILED(CoCreateInstance(id,nullptr,CLSCTX_INPROC_SERVER,id,reinterpret_cast<void**>(&h->driver))))return fail(2);
  auto d=h->driver;
  if(!d->init(GetDesktopWindow()))return fail(3);
  Format f{};f.kind=dsd;
@@ -123,9 +127,10 @@ extern "C" Host* th_asio_open(const wchar_t* name,long channels,long hz,long dsd
  if(dsd&&((e!=0x3f4847a0&&e!=0)||f.kind!=1))return fail(4);
  double rate=0;
  if(d->rate(&rate)||rate!=hz){if(d->setRate(hz)||d->rate(&rate)||rate!=hz)return fail(5);}
- long inputs,outputs,low,high,size,step;
+ h->current_rate=rate;
+ long inputs=0,outputs=0,low=0,high=0,size=0,step=0;
  if(d->channels(&inputs,&outputs)||outputs<channels)return fail(6);
- if(d->sizes(&low,&high,&size,&step)||size<1||size>16777216||(dsd&&size%16))return fail(7);
+ if(d->sizes(&low,&high,&size,&step)||size<1||size<low||size>high||size>16777216||(dsd&&size%16))return fail(7);
  *frames=dsd?size/16:size;
  for(long c=0;c<channels;++c){
   Channel info{};info.channel=c;
@@ -140,6 +145,18 @@ extern "C" Host* th_asio_open(const wchar_t* name,long channels,long hz,long dsd
  for(long c=0;c<channels;++c)for(auto p:h->buffers[c].bank)if(!p)return fail(11);
  h->notify=d->ready()==0;
  return h;
+}
+extern "C" Host* th_asio_open(const wchar_t* name,long channels,long hz,long dsd,long* frames,long* type,long* stage){
+ *stage=1;
+ CLSID id;if(channels<1||channels>32||!clsid(name,id)||FAILED(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED)))return nullptr;
+ auto h=new(std::nothrow) Host;
+ if(!h){CoUninitialize();return nullptr;}
+ void* object=nullptr;
+ if(FAILED(CoCreateInstance(id,nullptr,CLSCTX_INPROC_SERVER,id,&object))||!object){
+  *stage=2;th_asio_close(h);return nullptr;
+ }
+ h->driver=static_cast<Driver*>(object);
+ return configure(h,channels,hz,dsd,frames,type,stage);
 }
 extern "C" long th_asio_start(Host* h,void* ctx,Render render){
  h->ctx=ctx;h->render=render;

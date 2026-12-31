@@ -388,6 +388,22 @@ mod tests {
             volume_mode: VolumeControlMode::HardwareEndpoint,
         };
         let bp = SignalPathInfo::build(params.clone());
+        let mut dsd = params.clone();
+        dsd.source_codec = "DSD64".into();
+        dsd.source_container = "DSF".into();
+        dsd.dsd_native_rate = Some(2_822_400);
+        dsd.source_sample_rate = 176_400;
+        dsd.output_sample_rate = 176_400;
+        dsd.is_dop = true;
+        let dop = SignalPathInfo::build(dsd.clone());
+        assert!(dop.is_dop && dop.stages[1].detail.contains("DoP"));
+        dsd.output_backend = "ASIO".into();
+        dsd.output_device_name = "ASIO · Test".into();
+        let native = SignalPathInfo::build(dsd);
+        assert!(native.bit_perfect_verified && !native.is_dop);
+        assert!(native.stages[3].detail.contains("DSD nativo · 2822400 Hz"));
+        assert!(native.stages.iter().all(|s| !s.detail.contains("DoP")));
+
         params.exclusive_mode = false;
         params.output_backend = "ALSA".into();
         params.output_device_name = "pipewire".into();
