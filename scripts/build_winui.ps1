@@ -21,6 +21,14 @@ Copy-Item $bindings "$project/Native.g.cs" -Force
 Copy-Item "$target/$profile/terminal_hifi_core.dll" "$project/terminal_hifi_core.dll" -Force
 dotnet publish "$project/TerminalHiFi.csproj" -c $Configuration -p:Platform=x64 -r win-x64 --self-contained true -o $out
 if($LASTEXITCODE){throw "Falló la publicación de WinUI"}
+# Verify the app index as well as the Windows App SDK runtime indexes.
+if(!(Test-Path "$out/TerminalHiFi.pri")){
+    $pri=Get-ChildItem "$project/bin","$project/obj" -Recurse -Filter "TerminalHiFi.pri" |
+        Where-Object { $_.FullName.Contains("\$Configuration\") } |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if(!$pri){throw "Falta el índice de recursos de la aplicación TerminalHiFi.pri"}
+    Copy-Item $pri.FullName $out -Force
+}
 Copy-Item "$target/$profile/terminal-hifi.exe" $out -Force
 Copy-Item "$root/RELEASE.md" "$out/LEEME.md" -Force
 if(!(Test-Path "$out/terminal_hifi_core.dll")){throw "Falta la DLL"}

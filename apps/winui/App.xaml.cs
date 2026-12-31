@@ -16,8 +16,7 @@ public partial class App : Application
         Trace("Aplicación");
         try
         {
-            Resources = new ResourceDictionary();
-            Resources.MergedDictionaries.Add(new XamlControlsResources());
+            InitializeComponent();
             Trace("Recursos Fluent");
         }
         catch (Exception e) { Log(e); throw; }
