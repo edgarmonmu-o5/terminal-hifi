@@ -3,3 +3,9 @@
 /programa
 /ESTILO
 *.zip
+
+/apps/winui/bin/
+/apps/winui/obj/
+/apps/winui/Native.g.cs
+/apps/winui/terminal_hifi_core.dll
+/dist/
