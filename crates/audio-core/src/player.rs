@@ -1,6 +1,7 @@
 //! Orquestación de alto nivel entre decodificador (con Gapless y precarga dual),
 //! pipeline DSP opcional en 64 bits + C++17, ring buffer lock-free y backend de salida.
 
+use crate::Source;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -17,13 +18,13 @@ use crate::backend::{
 use crate::decoder::dsd::DsdPreference;
 use crate::decoder::{
     CodecInfo, Decoder, DsdOutputMode, DualSourcePreloader, blend_soft_crossfade_i32,
-    can_decimate_dsd_to_pcm, is_dsd_path, open_decoder_with_dsd_mode, peek_dsd_rate,
+    can_decimate_dsd_to_pcm, is_dsd_path, peek_dsd_rate,
 };
 use crate::dsp::DspGainProcessor;
 use crate::equalizer::{Equalizer, Settings};
 use crate::error::{AudioError, Result};
 use crate::format::{NegotiatedFormat, StreamFormat};
-use crate::metadata::{TrackMetadata, read_metadata};
+use crate::metadata::TrackMetadata;
 use crate::meter::{MeterFrame, meter_channel};
 use crate::replaygain::{ReplayGainMode, ReplayGainTags, compute_effective_gain, snap_preamp_db};
 use crate::resampler::AudioResampler;
@@ -57,12 +58,15 @@ pub struct PlaybackOptions {
     pub dsd_preference: DsdPreference,
     /// Estado de la sesión aplicado antes de entregar el primer bloque.
     pub equalizer: Settings,
+    pub impulse: Option<PathBuf>,
     pub software_volume: f32,
     pub muted: bool,
     pub start_seconds: f64,
     pub start_paused: bool,
     /// Rutas en orden. Se abre una sola pista por adelantado.
     pub upcoming: VecDeque<PathBuf>,
+    pub source: Option<Source>,
+    pub sequence: VecDeque<Source>,
 }
 
 impl Default for PlaybackOptions {
@@ -79,11 +83,14 @@ impl Default for PlaybackOptions {
             soft_crossfade: true,
             dsd_preference: DsdPreference::AutoDoPWithPcmFallback,
             equalizer: Settings::default(),
+            impulse: None,
             software_volume: 1.0,
             muted: false,
             start_seconds: 0.0,
             start_paused: false,
             upcoming: VecDeque::new(),
+            source: None,
+            sequence: VecDeque::new(),
         }
     }
 }
@@ -96,6 +103,7 @@ struct DspRuntimeParams {
     preamp_db: f32,
     prevent_clipping: bool,
     equalizer: Settings,
+    fir: bool,
     software_volume: f32,
     soft_crossfade: bool,
 }
@@ -113,9 +121,10 @@ impl DspRuntimeParams {
 enum DecoderCommand {
     Seek(f64),
     PreloadNext(PathBuf),
-    Append(VecDeque<PathBuf>),
+    Append(VecDeque<Source>),
+    Replace(VecDeque<Source>),
     ClearNext,
-    UpdateDsp(DspRuntimeParams),
+    UpdateDsp(Box<DspRuntimeParams>),
     UpdateReplayGainTags(u64, ReplayGainTags),
 }
 
@@ -125,7 +134,7 @@ enum DecoderCommand {
 struct TrackState {
     start: u64,
     base_seconds: f64,
-    current_path: PathBuf,
+    current_path: Source,
     metadata: TrackMetadata,
     source_format: StreamFormat,
     codec_info: CodecInfo,
@@ -137,7 +146,7 @@ struct TrackState {
 
 struct LiveSessionInfo {
     tracks: VecDeque<TrackState>,
-    pending_rate_switch: Option<PathBuf>,
+    pending_rate_switch: Option<Source>,
 }
 
 impl LiveSessionInfo {
@@ -192,7 +201,11 @@ impl Player {
     /// Abre un archivo, lee sus metadatos, negocia WASAPI Exclusivo (con fallback automático
     /// DSD→PCM si el DAC rechaza DoP) e inicia los hilos `thfi-decode` y `thfi-render`.
     pub fn play_file(&mut self, path: &Path, opts: &PlaybackOptions) -> Result<Playback> {
-        let metadata = read_metadata(path);
+        let metadata = opts
+            .source
+            .as_ref()
+            .filter(|s| s.path == path)
+            .map_or_else(|| crate::read_metadata(path), Source::metadata);
         let is_dsd = is_dsd_path(path);
         let dsd_rate = if is_dsd { peek_dsd_rate(path) } else { None };
 
@@ -269,7 +282,17 @@ impl Player {
         mut dsd_mode: DsdOutputMode,
         metadata: TrackMetadata,
     ) -> Result<Playback> {
-        let mut decoder = open_decoder_with_dsd_mode(path, dsd_mode)?;
+        let source = opts
+            .source
+            .clone()
+            .filter(|s| s.path == path)
+            .unwrap_or_else(|| path.to_owned().into());
+        let mut decoder = source.open(dsd_mode)?;
+        if opts.dsd_preference == DsdPreference::DoPOnly && decoder.codec_info().dsd_to_pcm_active {
+            return Err(AudioError::Unsupported(
+                "Este formato solo tiene salida PCM",
+            ));
+        }
         let mut src_fmt = decoder.format();
         let mut codec_info = decoder.codec_info();
         let mut total_frames = decoder.total_frames();
@@ -316,7 +339,7 @@ impl Player {
             dsd_mode = DsdOutputMode::Pcm {
                 target_rate: negotiated.sample_rate,
             };
-            decoder = open_decoder_with_dsd_mode(path, dsd_mode)?;
+            decoder = source.open(dsd_mode)?;
             src_fmt = decoder.format();
             codec_info = decoder.codec_info();
             total_frames = decoder.total_frames();
@@ -344,12 +367,23 @@ impl Player {
             VolumeControlMode::SoftwareDsp => opts.software_volume.clamp(0.0, 1.0),
         };
 
+        let impulse = if opts.bit_perfect {
+            None
+        } else {
+            opts.impulse
+                .as_ref()
+                .map(|p| {
+                    crate::fir::Fir::load(p, negotiated.sample_rate, negotiated.channels as usize)
+                })
+                .transpose()?
+        };
         let runtime_dsp = DspRuntimeParams {
             bit_perfect: opts.bit_perfect,
             replay_gain_mode: opts.replay_gain_mode,
             preamp_db: snap_preamp_db(opts.preamp_db),
             prevent_clipping: opts.prevent_clipping,
             equalizer: opts.equalizer,
+            fir: impulse.is_some(),
             software_volume: opts.software_volume.clamp(0.0, 1.0),
             soft_crossfade: opts.soft_crossfade,
         };
@@ -379,7 +413,8 @@ impl Player {
             replay_gain_active,
             rg_db,
             sw_vol_active,
-            runtime_dsp.eq().active(negotiated.sample_rate),
+            runtime_dsp.eq(),
+            runtime_dsp.fir,
             tpdf_active,
         );
 
@@ -387,7 +422,7 @@ impl Player {
             tracks: VecDeque::from([TrackState {
                 start: 0,
                 base_seconds,
-                current_path: path.to_path_buf(),
+                current_path: source,
                 metadata,
                 source_format: src_fmt,
                 codec_info,
@@ -405,7 +440,12 @@ impl Player {
         let decode_neg = negotiated.clone();
         let backend_name = self.backend.name();
 
-        let upcoming = opts.upcoming.clone();
+        let upcoming = opts
+            .sequence
+            .iter()
+            .cloned()
+            .chain(opts.upcoming.iter().cloned().map(Source::from))
+            .collect();
         let decode_join = thread::Builder::new()
             .name("thfi-decode".into())
             .spawn(move || {
@@ -417,6 +457,7 @@ impl Player {
                     decode_neg,
                     backend_name,
                     runtime_dsp,
+                    impulse,
                     dsd_mode,
                     cmd_rx,
                     upcoming,
@@ -470,9 +511,11 @@ fn build_signal_path(
     replay_gain_active: bool,
     applied_gain_db: f32,
     software_volume_active: bool,
-    equalizer_active: bool,
+    settings: Settings,
+    fir: bool,
     tpdf_dither_active: bool,
 ) -> SignalPathInfo {
+    let equalizer_active = settings.active(negotiated.sample_rate) || fir;
     SignalPathInfo::build(SignalPathParams {
         source_codec: codec_info.codec_name.clone(),
         source_container: codec_info.container_name.clone(),
@@ -490,6 +533,8 @@ fn build_signal_path(
         applied_gain_db,
         software_volume_active,
         equalizer_active,
+        settings,
+        fir,
         tpdf_dither_active: tpdf_dither_active || equalizer_active,
         output_backend: backend_name.to_string(),
         output_device_name: negotiated.device_name.clone(),
@@ -510,9 +555,10 @@ fn decode_thread_main(
     negotiated: NegotiatedFormat,
     backend_name: &'static str,
     mut dsp: DspRuntimeParams,
+    impulse: Option<crate::fir::Fir>,
     dsd_mode: DsdOutputMode,
     cmd_rx: mpsc::Receiver<DecoderCommand>,
-    mut upcoming: VecDeque<PathBuf>,
+    mut upcoming: VecDeque<Source>,
 ) -> Result<()> {
     // Registrar MMCSS `"Audio"` y desactivar EcoQoS en Windows para evitar caídas en ahorro de energía.
     let _qos_guard = crate::backend::register_decode_thread_qos();
@@ -531,6 +577,7 @@ fn decode_thread_main(
     let mut resampler = build_resampler_if_needed(cur_fmt.sample_rate, out_rate, out_channels)?;
     let mut gain_proc = DspGainProcessor::new();
     let mut eq = Equalizer::new(out_rate, out_channels, dsp.eq());
+    eq.fir = impulse;
     let mut preloader = DualSourcePreloader::new();
     if let Some(path) = upcoming.pop_front() {
         preloader.preload_async(path, dsd_mode);
@@ -574,21 +621,19 @@ fn decode_thread_main(
                             .collect();
                         (current, queued)
                     };
-                    let Ok(mut replacement) =
-                        open_decoder_with_dsd_mode(&current.current_path, dsd_mode)
-                    else {
+                    let Ok(mut replacement) = current.current_path.open(dsd_mode) else {
                         shared.seeking.store(false, Ordering::Release);
                         continue;
                     };
                     if let Ok(actual) = replacement.seek(target_secs) {
                         decoder = replacement;
-                        eq = Equalizer::new(out_rate, out_channels, dsp.eq());
+                        eq.reset(dsp.eq());
                         cur_fmt = current.source_format;
                         cur_codec = current.codec_info.clone();
                         cur_rg = current.metadata.replay_gain;
                         resampler =
                             build_resampler_if_needed(cur_fmt.sample_rate, out_rate, out_channels)?;
-                        if let Some(path) = preloader.target_path() {
+                        if let Some(path) = preloader.target() {
                             queued.push_back(path.to_owned());
                         }
                         if let Some(path) = live.lock().unwrap().pending_rate_switch.take() {
@@ -630,6 +675,33 @@ fn decode_thread_main(
                         preloader.preload_async(next_path, dsd_mode);
                     }
                 }
+                DecoderCommand::Replace(paths) => {
+                    upcoming = paths;
+                    preloader.clear();
+                    let mut state = live.lock().unwrap();
+                    state.pending_rate_switch = None;
+                    state.audible(shared.frames_played.load(Ordering::Acquire));
+                    // Discard only obsolete future samples at their audible boundary.
+                    if let Some(next) = state.tracks.get(1) {
+                        let boundary = next.start;
+                        shared.discard_at.store(boundary, Ordering::Relaxed);
+                        shared
+                            .discard_frames
+                            .fetch_add(written.saturating_sub(boundary), Ordering::Release);
+                        written = boundary;
+                        state.tracks.truncate(1);
+                        decoder = Box::new(crate::segment::Finished(cur_fmt, cur_codec.clone()));
+                        resampler = None;
+                        eq.reset(dsp.eq());
+                        tail_cache.clear();
+                    }
+                    drop(state);
+                    at_end = false;
+                    shared.eos.store(false, Ordering::Release);
+                    if let Some(s) = upcoming.pop_front() {
+                        preloader.preload_async(s, dsd_mode);
+                    }
+                }
                 DecoderCommand::Append(mut paths) => {
                     upcoming.append(&mut paths);
                     if preloader.target_path().is_none()
@@ -646,7 +718,7 @@ fn decode_thread_main(
                     preloader.clear();
                 }
                 DecoderCommand::UpdateDsp(new_dsp) => {
-                    dsp = new_dsp;
+                    dsp = *new_dsp;
                     eq.update(dsp.eq());
                     refresh_live_signal_path(
                         &live,
@@ -698,7 +770,7 @@ fn decode_thread_main(
         }
         // En modo DSP mantenemos un buffer de ~200 ms: respuesta ágil a volumen/RG pero
         // holgado frente a la coalescencia de temporizadores de Windows en ahorro de energía.
-        if !dsp.bit_perfect {
+        {
             let max_buffered =
                 ((out_rate as usize / 5).max(negotiated.buffer_frames as usize * 4)) * out_channels;
             let currently_buffered = ring_capacity.saturating_sub(prod.slots());
@@ -756,7 +828,7 @@ fn decode_thread_main(
                             // Cambio físico de frecuencia o modo DoP en Bit-Perfect:
                             // dejamos que WASAPI drene la pista A y avisamos al controlador.
                             if let Ok(mut guard) = live.lock() {
-                                guard.pending_rate_switch = Some(next.path);
+                                guard.pending_rate_switch = Some(next.source);
                             }
                             shared.eos.store(true, Ordering::Release);
                             at_end = true;
@@ -773,7 +845,7 @@ fn decode_thread_main(
 
                         let next_total_frames = decoder.total_frames();
                         let next_meta = next.metadata;
-                        let next_path = next.path;
+                        let next_path = next.source;
 
                         {
                             let mut state = live.lock().unwrap();
@@ -1015,7 +1087,8 @@ fn refresh_live_signal_path(
         replay_gain_active,
         rg_db,
         sw_vol_active,
-        dsp.eq().active(negotiated.sample_rate),
+        dsp.eq(),
+        dsp.fir,
         tpdf_active,
     );
 
@@ -1134,7 +1207,10 @@ impl Playback {
         info
     }
     pub fn current_path(&self) -> PathBuf {
-        self.audible(|t, _| t.current_path.clone())
+        self.audible(|t, _| t.current_path.path.clone())
+    }
+    pub fn entry_id(&self) -> u64 {
+        self.audible(|t, _| t.current_path.entry)
     }
     pub fn gapless_transitions(&self) -> u64 {
         self.audible(|t, _| t.gapless_transitions)
@@ -1147,6 +1223,7 @@ impl Playback {
             .lock()
             .ok()
             .and_then(|mut l| l.pending_rate_switch.take())
+            .map(|s| s.path)
     }
 
     /// Formato efectivamente negociado con el dispositivo de salida.
@@ -1248,12 +1325,15 @@ impl Playback {
 
     /// Añade rutas en orden, conservando la pista ya precargada.
     pub fn enqueue(&self, paths: impl IntoIterator<Item = PathBuf>) {
-        let _ = self
-            .cmd_tx
-            .send(DecoderCommand::Append(paths.into_iter().collect()));
+        let _ = self.cmd_tx.send(DecoderCommand::Append(
+            paths.into_iter().map(Source::from).collect(),
+        ));
     }
 
     /// Cancela la pista precargada pendiente.
+    pub fn replace_sequence(&self, seq: VecDeque<Source>) {
+        let _ = self.cmd_tx.send(DecoderCommand::Replace(seq));
+    }
     pub fn clear_preloaded_next(&self) {
         let _ = self.cmd_tx.send(DecoderCommand::ClearNext);
     }
@@ -1293,7 +1373,9 @@ impl Playback {
         self.volume = clamped;
         self.volume_mode = VolumeControlMode::SoftwareDsp;
         self.dsp_params.software_volume = clamped;
-        let _ = self.cmd_tx.send(DecoderCommand::UpdateDsp(self.dsp_params));
+        let _ = self
+            .cmd_tx
+            .send(DecoderCommand::UpdateDsp(Box::new(self.dsp_params)));
         Ok((self.volume, self.volume_mode))
     }
 
@@ -1331,13 +1413,17 @@ impl Playback {
             self.volume_mode = VolumeControlMode::SoftwareDsp;
             self.volume = self.dsp_params.software_volume;
         }
-        let _ = self.cmd_tx.send(DecoderCommand::UpdateDsp(self.dsp_params));
+        let _ = self
+            .cmd_tx
+            .send(DecoderCommand::UpdateDsp(Box::new(self.dsp_params)));
     }
 
     /// Ajusta los filtros sin reiniciar la salida de audio.
     pub fn set_equalizer(&mut self, settings: Settings) {
         self.dsp_params.equalizer = settings;
-        let _ = self.cmd_tx.send(DecoderCommand::UpdateDsp(self.dsp_params));
+        let _ = self
+            .cmd_tx
+            .send(DecoderCommand::UpdateDsp(Box::new(self.dsp_params)));
     }
 
     /// Modo ReplayGain 2.0 configurado actualmente.
@@ -1348,7 +1434,9 @@ impl Playback {
     /// Cambia el modo ReplayGain 2.0 en caliente.
     pub fn set_replay_gain_mode(&mut self, mode: ReplayGainMode) {
         self.dsp_params.replay_gain_mode = mode;
-        let _ = self.cmd_tx.send(DecoderCommand::UpdateDsp(self.dsp_params));
+        let _ = self
+            .cmd_tx
+            .send(DecoderCommand::UpdateDsp(Box::new(self.dsp_params)));
     }
 
     /// Actualiza en caliente las etiquetas ReplayGain de la pista actual (ej. tras analizar EBU R128).

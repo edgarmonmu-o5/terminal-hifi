@@ -29,7 +29,7 @@ impl AlsaBackend {
         let Some(name) = req.device.as_deref() else {
             return Ok(self.device.clone());
         };
-        if name.starts_with("hw:") || name == "null" {
+        if name.starts_with("hw:") || matches!(name, "null" | "pipewire" | "pulse" | "default") {
             return Ok(name.into());
         }
         let query = name.to_lowercase();
@@ -99,6 +99,11 @@ impl AudioBackend for AlsaBackend {
     }
     fn open(&mut self, req: &StreamRequest, src: RenderSource) -> Result<Box<dyn OutputStream>> {
         let device = self.select(req)?;
+        if req.format.is_dop && !device.starts_with("hw:") {
+            return Err(AudioError::Unsupported(
+                "DoP requiere salida directa. Usa --dsd-pcm",
+            ));
+        }
         let pcm = PCM::new(&device, Direction::Playback, true).map_err(error)?;
         let fmt = req.format;
         let mut rates = vec![fmt.sample_rate];
@@ -166,7 +171,7 @@ fn render(pcm: PCM, mut src: RenderSource, cfg: &NegotiatedFormat, period: usize
     while !src.shared.stop.load(Ordering::Acquire) {
         // Mantener el reloj incluso durante pausa y silencios DoP. Solo los frames
         // reales cuentan para el título y la posición. El último bloque puede ser corto.
-        let real = src.fill(&mut samples, channels);
+        let real = crate::render_checked(|| src.fill(&mut samples, channels));
         let count = if src.shared.eos.load(Ordering::Acquire) && src.samples.is_empty() {
             if real == 0 {
                 break;
@@ -175,12 +180,14 @@ fn render(pcm: PCM, mut src: RenderSource, cfg: &NegotiatedFormat, period: usize
         } else {
             period
         };
-        let input = &samples[..count * channels];
-        meter.process(input, &mut src.meter);
-        if let Some(tap) = &mut src.fft_tap {
-            push_fft_tap_rt(input, channels, tap);
-        }
-        pack_into(input, &mut bytes[..count * stride], cfg.container);
+        crate::render_checked(|| {
+            let input = &samples[..count * channels];
+            meter.process(input, &mut src.meter);
+            if let Some(tap) = &mut src.fft_tap {
+                push_fft_tap_rt(input, channels, tap);
+            }
+            pack_into(input, &mut bytes[..count * stride], cfg.container);
+        });
         let mut sent = 0;
         while sent < count && !src.shared.stop.load(Ordering::Acquire) {
             match io.writei(&bytes[sent * stride..count * stride]) {

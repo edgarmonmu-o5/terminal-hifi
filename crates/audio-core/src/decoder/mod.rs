@@ -2,6 +2,7 @@
 
 pub mod dff;
 pub mod dsd;
+mod external;
 pub mod preloader;
 pub mod symphonia_dec;
 
@@ -13,9 +14,7 @@ use crate::format::StreamFormat;
 use crate::signal_path::GaplessSupport;
 
 pub use dff::{DffDecoder, DffHeader};
-pub use dsd::{
-    DsdOutputMode, DsfDecoder, DsfHeader, can_decimate_dsd_to_pcm, dop_pack, dop_rate,
-};
+pub use dsd::{DsdOutputMode, DsfDecoder, DsfHeader, can_decimate_dsd_to_pcm, dop_pack, dop_rate};
 pub use preloader::{DualSourcePreloader, PreloadedTrack, blend_soft_crossfade_i32};
 pub use symphonia_dec::SymphoniaDecoder;
 
@@ -39,7 +38,7 @@ pub struct CodecInfo {
 /// Extensiones de archivo soportadas por el motor `audio-core`.
 pub const SUPPORTED_EXTENSIONS: &[&str] = &[
     "flac", "wav", "wave", "aiff", "aif", "mp3", "ogg", "oga", "m4a", "mp4", "aac", "alac", "dsf",
-    "dff",
+    "dff", "wv", "opus",
 ];
 
 /// Indica si una ruta corresponde a un archivo DSD (`.dsf` o `.dff`).
@@ -111,9 +110,18 @@ pub fn open_decoder_with_dsd_mode(
         .unwrap_or_default();
 
     match ext.as_str() {
+        "wv" | "opus" => Ok(Box::new(external::External::open(path, &ext)?)),
         "flac" | "wav" | "wave" | "aiff" | "aif" | "mp3" | "ogg" | "oga" | "m4a" | "mp4"
         | "aac" | "alac" => {
-            let dec = SymphoniaDecoder::open(path, &ext)?;
+            let dec = match SymphoniaDecoder::open(path, &ext) {
+                Ok(d) => d,
+                Err(e) if ext == "ogg" || ext == "oga" => {
+                    return external::External::open(path, &ext)
+                        .map(|x| Box::new(x) as Box<dyn Decoder>)
+                        .map_err(|_| e);
+                }
+                Err(e) => return Err(e),
+            };
             Ok(Box::new(dec))
         }
         "dsf" => {
@@ -121,7 +129,13 @@ pub fn open_decoder_with_dsd_mode(
             Ok(Box::new(dec))
         }
         "dff" => {
-            let dec = DffDecoder::open(path, dsd_mode)?;
+            let dec = match DffDecoder::open(path, dsd_mode) {
+                Ok(d) => d,
+                Err(AudioError::Decode(msg)) if msg.contains("DST") => {
+                    return Ok(Box::new(external::External::open(path, &ext)?));
+                }
+                Err(e) => return Err(e),
+            };
             Ok(Box::new(dec))
         }
         other => Err(AudioError::UnsupportedFile(if other.is_empty() {

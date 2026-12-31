@@ -8,7 +8,7 @@ use std::thread::{self, JoinHandle};
 use audio_core::{
     METER_FLOOR_DB, MeterFrame, Playback, PlaybackOptions, Player, ReplayGainMode, ReplayGainTags,
     SPECTRUM_BANDS, SignalPathInfo, TrackLoudness, TrackMetadata,
-    analyze_track_replaygain_cancellable, read_metadata,
+    analyze_track_replaygain_cancellable,
 };
 use crossterm::event::KeyEvent;
 use ratatui::widgets::ListState;
@@ -17,10 +17,15 @@ use crate::browser::{BrowserAction, FileBrowser, collect_audio_files};
 use crate::cover::CoverState;
 
 /// Entrada de la cola de reproducción con metadatos ligeros cacheados para la lista.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct QueueEntry {
+    pub source: audio_core::Source,
+    pub track: i64,
+    pub album: i64,
+    pub disc: u32,
     pub path: PathBuf,
     pub display_label: String,
+    #[serde(skip)]
     pub analyzed_rg: Option<ReplayGainTags>,
 }
 
@@ -37,6 +42,10 @@ struct RgAnalysisJob {
 
 /// Estado reactivo de la TUI.
 pub struct App {
+    pub presence: crate::social::Presence,
+    pub system: crate::system::System,
+    pub state: crate::queue::State,
+    pub library: crate::library::Panel,
     pub player: Player,
     pub opts: PlaybackOptions,
     pub eq_open: bool,
@@ -86,6 +95,10 @@ impl App {
         }
 
         Self {
+            presence: Default::default(),
+            system: Default::default(),
+            state: Default::default(),
+            library: Default::default(),
             player,
             opts,
             eq_open: false,
@@ -170,14 +183,21 @@ impl App {
             return;
         }
         self.cancel_replaygain_job();
+        if self.playback.is_some() {
+            self.remember();
+        }
+        self.state.retired = None;
+        self.current_idx = start_idx.min(new_queue.len() - 1);
         self.queue = new_queue;
+        self.state.order.clear();
+        self.mix_from(0);
         self.queue_state = ListState::default();
         self.browser.close();
         let idx = start_idx.min(self.queue.len() - 1);
         self.start_track(idx);
     }
 
-    fn sync_queue_state(&mut self) {
+    pub(crate) fn sync_queue_state(&mut self) {
         if self.queue.is_empty() {
             self.queue_selected = 0;
             self.queue_state.select(None);
@@ -196,17 +216,14 @@ impl App {
         let added = new_entries.len();
         let first_new_idx = self.queue.len();
         self.queue.extend(new_entries);
+        self.assign_ids();
 
         if self.playback.as_ref().is_none_or(Playback::is_finished) {
             self.browser.close();
             self.start_track(first_new_idx);
         } else {
             if let Some(pb) = self.playback.as_ref() {
-                pb.enqueue(
-                    self.queue[first_new_idx..]
-                        .iter()
-                        .map(|entry| entry.path.clone()),
-                );
+                pb.replace_sequence(self.future());
                 self.preloaded_idx = Some(self.current_idx + 1);
             }
             self.sync_queue_state();
@@ -234,7 +251,13 @@ impl App {
             return;
         }
 
+        self.assign_ids();
+        if self.current_idx != index {
+            self.remember();
+        }
         self.current_idx = index;
+        self.retire();
+        let index = self.current_idx;
         self.queue_selected = index;
         self.sync_queue_state();
         let path = self.queue[index].path.clone();
@@ -243,12 +266,11 @@ impl App {
 
         // El decodificador recibe la cola antes del primer read, incluso con pistas
         // más cortas que el prellenado inicial.
-        self.opts.upcoming = self.queue[index + 1..]
-            .iter()
-            .map(|e| e.path.clone())
-            .collect();
+        self.opts.source = Some(self.queue[index].source.clone());
+        self.opts.sequence = self.future();
         let opened = self.player.play_file(&path, &self.opts);
-        self.opts.upcoming.clear();
+        self.opts.source = None;
+        self.opts.sequence.clear();
         self.opts.start_seconds = 0.0;
         self.opts.start_paused = false;
         match opened {
@@ -283,6 +305,16 @@ impl App {
     /// Actualiza vúmetro, espectro FFT, portada, análisis EBU R128 en segundo plano,
     /// transiciones Gapless y fin de pista en cada tick de UI.
     pub fn tick(&mut self) {
+        self.poll_library();
+        self.poll_system();
+        self.poll_presence();
+        if self.state.db.is_some()
+            && self.state.last_save.elapsed().as_secs() >= 5
+            && let Err(e) = self.checkpoint(false)
+        {
+            self.status_message = e.to_string();
+            self.state.last_save = std::time::Instant::now();
+        }
         self.cover.poll();
         self.poll_replaygain_job();
 
@@ -312,7 +344,18 @@ impl App {
                 let advanced = (transitions - self.seen_gapless_transitions) as usize;
                 self.seen_gapless_transitions = transitions;
                 let prev = self.current_idx;
-                self.current_idx = (prev + advanced).min(self.queue.len().saturating_sub(1));
+                let audible = pb.entry_id();
+                self.current_idx = self
+                    .queue
+                    .iter()
+                    .position(|e| e.source.entry == audible)
+                    .unwrap_or_else(|| (prev + advanced).min(self.queue.len().saturating_sub(1)));
+                for entry in self.queue.iter().take(self.current_idx).skip(prev) {
+                    self.state.history.push_back(entry.clone());
+                }
+                while self.state.history.len() > 1000 {
+                    self.state.history.pop_front();
+                }
                 if self.queue_selected == prev {
                     self.queue_selected = self.current_idx;
                 }
@@ -350,13 +393,28 @@ impl App {
 
             // Una solicitud de precarga no garantiza la transición (EOF, error,
             // cambio de formato o pistas añadidas al final). Avanzar una sola vez.
-            if finished && !pb.device_lost() && self.current_idx + 1 < self.queue.len() {
-                finished_advance = Some(self.current_idx + 1);
+            if finished && !pb.device_lost() {
+                use crate::config::Repeat;
+                finished_advance = match self.state.config.repeat {
+                    Repeat::One if self.state.retired.is_none() => Some(self.current_idx),
+                    _ if self.current_idx + 1 < self.queue.len() => Some(self.current_idx + 1),
+                    Repeat::All if self.queue.len() > 1 || self.state.retired.is_none() => Some(0),
+                    _ => None,
+                };
             }
         }
 
         if let Some(next_idx) = finished_advance {
             self.start_track(next_idx);
+        } else {
+            self.retire();
+            if self.state.retired.is_some()
+                && self.playback.as_ref().is_some_and(Playback::is_finished)
+            {
+                self.playback = None;
+                self.state.retired = None;
+                let _ = self.edit(self.current_idx, None);
+            }
         }
     }
 
@@ -444,7 +502,7 @@ impl App {
         }
     }
 
-    fn reopen(&mut self) {
+    pub(crate) fn reopen(&mut self) {
         if let Some(pb) = self.playback.as_ref() {
             self.opts.start_seconds = if pb.is_finished() {
                 0.0
@@ -459,7 +517,7 @@ impl App {
     pub fn eq_enabled(&self) -> bool {
         !self.opts.bit_perfect && self.opts.equalizer.enabled
     }
-    fn sync_eq(&mut self) {
+    pub(crate) fn sync_eq(&mut self) {
         if self.opts.equalizer.enabled && self.opts.bit_perfect {
             self.toggle_bit_perfect();
         } else if let Some(p) = self.playback.as_mut() {
@@ -471,7 +529,7 @@ impl App {
         self.sync_eq();
     }
     pub fn reset_eq(&mut self) {
-        self.opts.equalizer.db = [0; 15];
+        self.opts.equalizer.db = [0.; 15];
         if !self.opts.bit_perfect {
             self.sync_eq();
         }
@@ -482,15 +540,15 @@ impl App {
     pub fn change_band(&mut self, step: i8) {
         self.set_band(
             self.eq_band,
-            self.opts.equalizer.db[self.eq_band].saturating_add(step),
+            self.opts.equalizer.db[self.eq_band] + f64::from(step) * 0.5,
         );
     }
-    pub fn set_band(&mut self, i: usize, db: i8) {
+    pub fn set_band(&mut self, i: usize, db: f64) {
         if i >= 15 {
             return;
         }
         self.eq_band = i;
-        let db = db.clamp(-12, 12);
+        let db = db.clamp(-12., 12.);
         if self.opts.equalizer.db[i] == db {
             return;
         }
@@ -718,7 +776,7 @@ impl App {
         }
     }
 
-    fn cancel_replaygain_job(&mut self) {
+    pub(crate) fn cancel_replaygain_job(&mut self) {
         if let Some(mut job) = self.rg_job.take() {
             job.cancel.store(true, Ordering::Relaxed);
             if let Some(handle) = job.handle.take() {
@@ -727,6 +785,9 @@ impl App {
         }
     }
     pub fn shutdown(&mut self) {
+        if let Err(e) = self.checkpoint(true) {
+            eprintln!("{e}");
+        }
         self.cancel_replaygain_job();
         if let Some(pb) = self.playback.take() {
             let _ = pb.stop();
@@ -735,24 +796,7 @@ impl App {
 }
 
 fn build_queue_entries(paths: Vec<PathBuf>) -> Vec<QueueEntry> {
-    paths
-        .into_iter()
-        .map(|path| {
-            let meta = read_metadata(&path);
-            let title = meta.display_title(&path);
-            let artist = meta.display_artist();
-            let display_label = if artist == "Artista desconocido" {
-                title
-            } else {
-                format!("{artist} — {title}")
-            };
-            QueueEntry {
-                path,
-                display_label,
-                analyzed_rg: None,
-            }
-        })
-        .collect()
+    paths.into_iter().map(QueueEntry::from_path).collect()
 }
 
 #[cfg(test)]
@@ -1008,7 +1052,7 @@ mod tests {
         let path = write_test_wav(48000, 48000);
         let (mut a, sink) = session(vec![path.clone()], true);
         let original = read(&sink, 480);
-        a.set_band(8, 6);
+        a.set_band(8, 6.);
         assert!(a.eq_enabled());
         let boosted = read(&sink, 480);
         let peak = |s: &[i32]| s.iter().map(|v| v.unsigned_abs()).max().unwrap() as f64;
@@ -1016,15 +1060,82 @@ mod tests {
         a.toggle_bit_perfect();
         assert!(!a.eq_enabled());
         assert_eq!(read(&sink, 480), original);
-        assert_eq!(a.opts.equalizer.db[8], 6);
+        assert_eq!(a.opts.equalizer.db[8], 6.);
         a.change_band(20);
-        assert_eq!(a.opts.equalizer.db[8], 12);
+        assert_eq!(a.opts.equalizer.db[8], 12.);
         a.toggle_eq();
         assert!(!a.eq_enabled());
         a.reset_eq();
-        assert_eq!(a.opts.equalizer.db, [0; 15]);
+        assert_eq!(a.opts.equalizer.db, [0.; 15]);
         a.shutdown();
         let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn replace_predecoded_successor_preserves_current_frame() {
+        let paths: Vec<_> = (0..3).map(|_| write_test_wav(48000, 960)).collect();
+        let (mut a, sink) = session(paths.clone(), true);
+        read(&sink, 120);
+        // Exercise replacement of an already decoded successor, even on
+        // a slow runner. Wait for actual PCM, not a guessed decode time.
+        let wait_for_frames = |n: usize| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while sink.lock().unwrap().as_ref().unwrap().samples.slots() < n * 2 {
+                assert!(
+                    Instant::now() < deadline,
+                    "missing buffered PCM at {n} frames"
+                );
+                thread::sleep(Duration::from_millis(2));
+            }
+        };
+        wait_for_frames(3 * 960 - 120);
+        a.edit(2, Some(1)).unwrap();
+        // Stale data stays in the FIFO until the boundary, followed by
+        // the first newly decoded replacement packet.
+        wait_for_frames(4 * 960 - 120);
+        assert_eq!(a.playback.as_ref().unwrap().current_path(), paths[0]);
+        read(&sink, 850);
+        a.tick();
+        assert_eq!(a.playback.as_ref().unwrap().current_path(), paths[2]);
+        assert_eq!(a.current_idx, 1);
+        assert_eq!(a.state.history.back().unwrap().path, paths[0]);
+        a.shutdown();
+        for p in paths {
+            let _ = fs::remove_file(p);
+        }
+    }
+    #[test]
+    fn repeat_single_and_whole_queue() {
+        let paths = vec![write_test_wav(48000, 480), write_test_wav(48000, 480)];
+        let (mut a, sink) = session(paths.clone(), true);
+        a.state.config.repeat = crate::config::Repeat::One;
+        a.start_track(0);
+        read(&sink, 480);
+        sink.lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .shared
+            .finished
+            .store(true, Ordering::Release);
+        a.tick();
+        assert_eq!(a.current_idx, 0);
+        a.state.config.repeat = crate::config::Repeat::All;
+        a.start_track(1);
+        read(&sink, 480);
+        sink.lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .shared
+            .finished
+            .store(true, Ordering::Release);
+        a.tick();
+        assert_eq!(a.current_idx, 0);
+        a.shutdown();
+        for p in paths {
+            let _ = fs::remove_file(p);
+        }
     }
 
     #[test]
@@ -1113,5 +1224,80 @@ mod tests {
         for p in paths {
             let _ = fs::remove_file(p);
         }
+    }
+    #[test]
+    fn restore_real_database_at_exact_frame_and_navigate() {
+        // A private process keeps this test independent of user data and
+        // avoids changing environment variables on other Rust test threads.
+        if std::env::var_os("THFI_RESTORE_CHILD").is_none() {
+            let home = std::env::temp_dir().join(format!("thfi-test-home-{}", std::process::id()));
+            fs::create_dir(&home).unwrap();
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "app::tests::restore_real_database_at_exact_frame_and_navigate",
+                ])
+                .env("THFI_HOME", &home)
+                .env("THFI_RESTORE_CHILD", "1")
+                .status()
+                .unwrap();
+            fs::remove_dir_all(home).unwrap();
+            assert!(status.success());
+            return;
+        }
+        let home = crate::config::directory(true);
+        let root = home.join("música");
+        let album = root.join("directo");
+        fs::create_dir_all(&album).unwrap();
+        let tmp = write_test_wav(48000, 48000);
+        let path = album.join("Señal.wav");
+        fs::rename(tmp, &path).unwrap();
+        let (mut a, sink) = session(vec![path.clone()], true);
+        a.attach(Default::default(), false).unwrap();
+        a.state.config.roots = vec![root.canonicalize().unwrap()];
+        a.state
+            .db
+            .as_ref()
+            .unwrap()
+            .scan(&a.state.config.roots)
+            .unwrap();
+        a.open_library();
+        a.library.query = ":folders".into();
+        a.submit();
+        a.submit();
+        a.library.move_by(1);
+        a.submit();
+        a.library.move_by(1);
+        a.submit();
+        assert_eq!(a.library.tracks.len(), 1);
+        a.command("new Vivo").unwrap();
+        a.command("add 1 1").unwrap();
+        a.command("assign 1 Favoritas").unwrap();
+        a.command("repeat all").unwrap();
+        a.command("preset-save Referencia").unwrap();
+        read(&sink, 9001);
+        a.shutdown();
+        drop(a);
+        let cfg = crate::config::Config::read().unwrap();
+        assert!(cfg.presets.contains_key("Referencia"));
+        assert_eq!(cfg.repeat, crate::config::Repeat::All);
+        let mut b = App::new(
+            Player::new(Box::new(ManualBackend(sink.clone()))),
+            cfg.options(),
+            vec![],
+        );
+        b.attach(cfg, true).unwrap();
+        b.start_track(b.current_idx);
+        let pb = b.playback.as_ref().unwrap();
+        assert!(pb.is_paused());
+        assert_eq!((pb.position_secs() * 48000.).round() as u64, 9001);
+        b.command("show 1").unwrap();
+        assert_eq!(
+            b.library.tracks[0].source.path,
+            path.canonicalize().unwrap()
+        );
+        b.command("collection 1").unwrap();
+        assert_eq!(b.library.tracks.len(), 1);
+        b.shutdown();
     }
 }

@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use audio_core::{DsdPreference, PlaybackOptions, Player, ReplayGainMode, WasapiTimingMode};
+use audio_core::{DsdPreference, Player, ReplayGainMode, WasapiTimingMode};
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use crossterm::execute;
 use crossterm::terminal::SetTitle;
@@ -27,9 +27,16 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<(), String> {
+    if env::args().nth(1).as_deref() == Some("--remote") {
+        let result = player_tui::ipc::send(env::args().skip(2).collect::<Vec<_>>().join(" "))
+            .map_err(|e| e.to_string())?;
+        println!("{result}");
+        return Ok(());
+    }
     let mut args = env::args().skip(1);
     let mut list_devices = false;
-    let mut opts = PlaybackOptions::default();
+    let cfg = player_tui::config::Config::read().map_err(|e| e.to_string())?;
+    let mut opts = cfg.options();
     let mut inputs: Vec<PathBuf> = Vec::new();
 
     while let Some(arg) = args.next() {
@@ -105,6 +112,8 @@ fn run() -> Result<(), String> {
 
     let had_cli_inputs = !inputs.is_empty();
     let mut app = App::new(player, opts, inputs);
+    app.attach(cfg, !had_cli_inputs)
+        .map_err(|e| e.to_string())?;
     if had_cli_inputs && app.queue.is_empty() {
         app.status_message = String::from(
             "No se encontró audio en la ruta indicada — elige una carpeta o archivo aquí",
@@ -119,9 +128,15 @@ fn run() -> Result<(), String> {
     }));
 
     let mut terminal = ratatui::init();
+    #[cfg(windows)]
+    app.attach_system(Some(unsafe {
+        windows_sys::Win32::System::Console::GetConsoleWindow()
+    }));
+    #[cfg(not(windows))]
+    app.attach_system(None);
     let _ = execute!(io::stdout(), SetTitle("Terminal Hi-Fi"));
     if !app.queue.is_empty() {
-        app.start_track(0);
+        app.start_track(app.current_idx);
     }
 
     let loop_res = run_tui_loop(&mut terminal, &mut app);
@@ -134,13 +149,16 @@ fn run() -> Result<(), String> {
 fn run_tui_loop(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> Result<(), String> {
     let tick_rate = Duration::from_millis(16); // ~60 FPS para vúmetro y espectro FFT
 
+    let mut overlay = player_tui::cover::Overlay::default();
     while !app.should_quit {
         let frame_start = Instant::now();
         app.tick();
+        let mut area = None;
         terminal
-            .draw(|frame| ui::draw(frame, app))
+            .draw(|frame| area = ui::draw(frame, app))
             .map_err(|e| format!("error dibujando la terminal: {e}"))?;
 
+        overlay.draw(&app.cover, area);
         let wait = tick_rate.saturating_sub(frame_start.elapsed());
         if event::poll(wait).map_err(|e| format!("error leyendo eventos: {e}"))? {
             loop {
@@ -152,10 +170,25 @@ fn run_tui_loop(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> Resul
                         && key.modifiers.contains(KeyModifiers::CONTROL)
                     {
                         app.should_quit = true;
+                    } else if app.library.open {
+                        match key.code {
+                            KeyCode::Esc => app.library.open = false,
+                            KeyCode::Enter => app.submit(),
+                            KeyCode::Up => app.library.move_by(-1),
+                            KeyCode::Down => app.library.move_by(1),
+                            KeyCode::PageUp => app.library.move_by(-10),
+                            KeyCode::PageDown => app.library.move_by(10),
+                            KeyCode::Char(c) => app.library.type_char(c),
+                            KeyCode::Backspace => app.library.type_char('\x08'),
+                            _ => {}
+                        }
+                    } else if key.code == KeyCode::F(2) {
+                        app.open_library();
                     } else if app.browser.is_open() {
                         app.handle_browser_key(key);
                     } else {
                         match key.code {
+                            KeyCode::Char('l' | 'L') => app.open_library(),
                             KeyCode::Char('e' | 'E') => app.eq_open = !app.eq_open,
                             KeyCode::Esc if app.eq_open => app.eq_open = false,
                             KeyCode::Left if app.eq_open => app.select_band(-1),
@@ -229,7 +262,7 @@ fn print_help() {
            --dsd-pcm                    Fuerza decimación FIR C++ DSD→PCM (88.2 kHz) para archivos .dsf / .dff\n  \
            -h, --help                   Muestra esta ayuda\n\n\
          Atajos durante la reproducción:\n  \
-           [Espacio] Pausa/Reanudar | [o/Tab] Abrir Explorador | [↑/↓ + Enter] Navegar/Reproducir Cola\n  \
+           [F2] Biblioteca | [Espacio] Pausa/Reanudar | [o/Tab] Abrir Explorador | [↑/↓ + Enter] Navegar/Reproducir Cola\n  \
            [←/→] -5s/+5s | [n/p] Sig/Ant | [+/-] Volumen | [m] Silenciar (PCM o DoP) | [b] Bit-Perfect/DSP\n  \
            [e] Ecualizador de 15 bandas | [r] ReplayGain | [t] Events/Polling | [a] Analizar ReplayGain EBU R128 | [q/Esc] Salir"
     );

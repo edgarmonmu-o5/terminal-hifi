@@ -6,9 +6,11 @@ rust-version.workspace = true
 publish.workspace = true
 
 [features]
+asio = []
 rt-alloc-check = ["dep:assert_no_alloc"]
 
 [dependencies]
+serde.workspace=true
 rtrb = { workspace = true }
 symphonia = { workspace = true }
 lofty = { workspace = true }

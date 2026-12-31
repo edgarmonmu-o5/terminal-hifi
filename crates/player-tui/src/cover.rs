@@ -348,3 +348,6 @@ mod tests {
         assert_eq!(lines_first, lines_cached);
     }
 }
+
+mod graphics;
+pub use graphics::Overlay;

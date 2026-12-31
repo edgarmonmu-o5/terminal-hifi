@@ -171,10 +171,10 @@ pub fn read_cover_art(path: &Path) -> Option<Vec<u8>> {
     if let Some(embedded) = read_embedded_cover_art(path) {
         return Some(embedded);
     }
-    read_folder_cover_art(path)
+    fs::read(folder_cover_path(path)?).ok()
 }
 
-fn read_embedded_cover_art(path: &Path) -> Option<Vec<u8>> {
+pub fn read_embedded_cover_art(path: &Path) -> Option<Vec<u8>> {
     let probe = Probe::open(path).ok()?.guess_file_type().ok()?;
     let tagged = probe.read().ok()?;
 
@@ -212,7 +212,8 @@ fn read_embedded_cover_art(path: &Path) -> Option<Vec<u8>> {
     None
 }
 
-fn read_folder_cover_art(audio_path: &Path) -> Option<Vec<u8>> {
+/// First eligible cover, in the same order used by the player.
+pub fn folder_cover_path(audio_path: &Path) -> Option<PathBuf> {
     let parent = audio_path.parent()?;
     let entries = fs::read_dir(parent).ok()?;
 
@@ -249,7 +250,7 @@ fn read_folder_cover_art(audio_path: &Path) -> Option<Vec<u8>> {
 
     candidates.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
     let (_, best) = candidates.into_iter().next()?;
-    fs::read(best).ok()
+    Some(best)
 }
 
 /// Parsea cadenas como `"-6.42 dB"`, `"+1.50 dB"` o `"-3.2"` a `f32`.
@@ -294,6 +295,8 @@ fn fallback_from_extension(path: &Path) -> TrackMetadata {
         .unwrap_or_default();
     let (codec, container) = match ext.as_str() {
         "flac" => ("FLAC", "FLAC"),
+        "opus" => ("Opus", "Ogg"),
+        "wv" => ("WavPack", "WavPack"),
         "wav" | "wave" => ("PCM", "WAV"),
         "aiff" | "aif" => ("PCM", "AIFF"),
         "mp3" => ("MP3", "MP3"),
@@ -354,10 +357,7 @@ mod tests {
 
     #[test]
     fn reads_external_folder_cover_art_fallback() {
-        let dir = std::env::temp_dir().join(format!(
-            "thfi_cover_test_{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("thfi_cover_test_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
 
@@ -366,7 +366,11 @@ mod tests {
 
         let cover_bytes = b"\x89PNG\r\n\x1a\nFAKE_COVER_PAYLOAD_123456";
         fs::write(dir.join("Cover.png"), cover_bytes).unwrap();
-        fs::write(dir.join("zzz_other.jpg"), b"\xFF\xD8\xFF\xE0OTHER_IMAGE_BYTES").unwrap();
+        fs::write(
+            dir.join("zzz_other.jpg"),
+            b"\xFF\xD8\xFF\xE0OTHER_IMAGE_BYTES",
+        )
+        .unwrap();
 
         let found = read_cover_art(&track_path).expect("debe detectar Cover.png en la carpeta");
         assert_eq!(found.as_slice(), cover_bytes);

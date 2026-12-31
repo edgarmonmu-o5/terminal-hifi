@@ -22,10 +22,6 @@ use audio_core::{
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
 
-#[cfg(feature = "rt-alloc-check")]
-#[global_allocator]
-static ALLOC_DISABLER: audio_core::AllocDisabler = audio_core::AllocDisabler;
-
 struct RawModeGuard(bool);
 
 impl RawModeGuard {
