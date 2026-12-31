@@ -10,6 +10,7 @@ folder.mkdir(exist_ok=False)
 os.chdir(folder)
 subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","sine=frequency=1000:sample_rate=48000:duration=0.5","-ac","2","tone.wav"],check=True)
 subprocess.run(["ffmpeg","-v","error","-i","tone.wav","-c:a","libopus","tone.opus"],check=True)
+subprocess.run(["ffmpeg","-v","error","-i","tone.wav","tone.flac"],check=True)
 subprocess.run(["wavpack","-q","tone.wav"],check=True)
 
 # DSD64 stereo. The DST container uses ten valid raw-mode DSTF frames.

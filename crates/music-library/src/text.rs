@@ -177,6 +177,11 @@ pub fn playlist(path: &Path) -> Result<Vec<Source>> {
             .join(line.replace('\\', "/"));
         let mut s = times.take().unwrap_or_default();
         s.path = file.canonicalize().unwrap_or(file);
+        s.entry = 0;
+        if s.start75 > 4_500_000_000 || s.end75.is_some_and(|v| v <= s.start75 || v > 4_500_000_000)
+        {
+            return Err("Intervalo de pista inválido".into());
+        }
         out.push(s)
     }
     Ok(out)

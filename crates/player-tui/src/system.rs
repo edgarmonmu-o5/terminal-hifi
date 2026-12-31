@@ -116,7 +116,7 @@ impl App {
             let _ = std::fs::create_dir_all(&dir);
             let p = dir.join(format!("{:x}.png", md5::compute(img.as_raw())));
             if p.exists() || img.save(&p).is_ok() {
-                self.system.art = Some(format!("file://{}", p.display()));
+                self.system.art = Some(file_url(&p));
             }
         }
         if changed || got_art {
@@ -138,4 +138,34 @@ impl App {
         });
         self.system.last = Some(key);
     }
+}
+
+fn file_url(p: &std::path::Path) -> String {
+    let path = p.to_string_lossy().replace(char::from(92), "/");
+    let path = path.strip_prefix("//?/").unwrap_or(&path);
+    let mut url = String::from(if path.starts_with('/') {
+        "file://"
+    } else {
+        "file:///"
+    });
+    for c in path.bytes() {
+        if c.is_ascii_alphanumeric() || b"/:-_.~".contains(&c) {
+            url.push(c as char)
+        } else {
+            use std::fmt::Write;
+            let _ = write!(url, "%{c:02X}");
+        }
+    }
+    url
+}
+#[test]
+fn local_art_paths() {
+    assert_eq!(
+        file_url(std::path::Path::new("C:/Mi música/a.png")),
+        "file:///C:/Mi%20m%C3%BAsica/a.png"
+    );
+    assert_eq!(
+        file_url(std::path::Path::new("/a b/a.png")),
+        "file:///a%20b/a.png"
+    );
 }

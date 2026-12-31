@@ -310,7 +310,7 @@ impl App {
         self.poll_presence();
         if self.state.db.is_some()
             && self.state.last_save.elapsed().as_secs() >= 5
-            && let Err(e) = self.checkpoint()
+            && let Err(e) = self.checkpoint(false)
         {
             self.status_message = e.to_string();
             self.state.last_save = std::time::Instant::now();
@@ -785,7 +785,7 @@ impl App {
         }
     }
     pub fn shutdown(&mut self) {
-        if let Err(e) = self.checkpoint() {
+        if let Err(e) = self.checkpoint(true) {
             eprintln!("{e}");
         }
         self.cancel_replaygain_job();
@@ -1209,5 +1209,80 @@ mod tests {
         for p in paths {
             let _ = fs::remove_file(p);
         }
+    }
+    #[test]
+    fn restore_real_database_at_exact_frame_and_navigate() {
+        // A private process keeps this test independent of user data and
+        // avoids changing environment variables on other Rust test threads.
+        if std::env::var_os("THFI_RESTORE_CHILD").is_none() {
+            let home = std::env::temp_dir().join(format!("thfi-test-home-{}", std::process::id()));
+            fs::create_dir(&home).unwrap();
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "app::tests::restore_real_database_at_exact_frame_and_navigate",
+                ])
+                .env("THFI_HOME", &home)
+                .env("THFI_RESTORE_CHILD", "1")
+                .status()
+                .unwrap();
+            fs::remove_dir_all(home).unwrap();
+            assert!(status.success());
+            return;
+        }
+        let home = crate::config::directory(true);
+        let root = home.join("música");
+        let album = root.join("directo");
+        fs::create_dir_all(&album).unwrap();
+        let tmp = write_test_wav(48000, 48000);
+        let path = album.join("Señal.wav");
+        fs::rename(tmp, &path).unwrap();
+        let (mut a, sink) = session(vec![path.clone()], true);
+        a.attach(Default::default(), false).unwrap();
+        a.state.config.roots = vec![root.canonicalize().unwrap()];
+        a.state
+            .db
+            .as_ref()
+            .unwrap()
+            .scan(&a.state.config.roots)
+            .unwrap();
+        a.open_library();
+        a.library.query = ":folders".into();
+        a.submit();
+        a.submit();
+        a.library.move_by(1);
+        a.submit();
+        a.library.move_by(1);
+        a.submit();
+        assert_eq!(a.library.tracks.len(), 1);
+        a.command("new Vivo").unwrap();
+        a.command("add 1 1").unwrap();
+        a.command("assign 1 Favoritas").unwrap();
+        a.command("repeat all").unwrap();
+        a.command("preset-save Referencia").unwrap();
+        read(&sink, 9001);
+        a.shutdown();
+        drop(a);
+        let cfg = crate::config::Config::read().unwrap();
+        assert!(cfg.presets.contains_key("Referencia"));
+        assert_eq!(cfg.repeat, crate::config::Repeat::All);
+        let mut b = App::new(
+            Player::new(Box::new(ManualBackend(sink.clone()))),
+            cfg.options(),
+            vec![],
+        );
+        b.attach(cfg, true).unwrap();
+        b.start_track(b.current_idx);
+        let pb = b.playback.as_ref().unwrap();
+        assert!(pb.is_paused());
+        assert_eq!((pb.position_secs() * 48000.).round() as u64, 9001);
+        b.command("show 1").unwrap();
+        assert_eq!(
+            b.library.tracks[0].source.path,
+            path.canonicalize().unwrap()
+        );
+        b.command("collection 1").unwrap();
+        assert_eq!(b.library.tracks.len(), 1);
+        b.shutdown();
     }
 }

@@ -1,17 +1,75 @@
-## Terminal Hi-Fi 0.9.0
+# Terminal Hi-Fi 0.16.0 · Versión de prueba
 
-El nuevo ecualizador de 15 bandas permite ajustar graves, medios y agudos entre −12 y +12 dB. La ventana de Windows y la terminal utilizan el mismo motor de audio de 64 bits.
+## Cómo empezar en Windows
 
-### Windows 10 y 11 de 64 bits
+1. Extrae el ZIP. Abre **terminal-hifi-gui.exe** para usar la ventana o **terminal-hifi.exe** para usar la terminal.
+2. Pulsa **F2**, escribe `:root D:\Música` con la ruta de tu carpeta y presiona Enter. Puedes registrar más carpetas del mismo modo. El análisis continúa en segundo plano. No mueve tus archivos.
+3. Escribe parte del título, artista, álbum, carpeta o colección. Por ejemplo, «cancion» encuentra «Canción». Elige con las flechas y pulsa Enter. También puedes buscar año, formato, frecuencia o profundidad. Género queda pendiente.
+4. En F2 escribe `:help` para abrir el menú. Usa Esc para volver. Un resultado con **#12** identifica la pista 12 y **A3** identifica su álbum 3. Los números de abajo son ejemplos. Sustitúyelos por los de tu biblioteca.
 
-1. Descarga **Terminal_HiFi_0.9.0_Windows_x64.zip** y extrae su contenido.
-2. Abre **terminal-hifi-gui.exe** para usar la ventana o **terminal-hifi.exe** para usar la terminal.
-3. Abre una canción y pulsa **E**. Arrastra una banda o usa las flechas izquierda y derecha para elegirla y arriba y abajo para ajustarla.
+## Biblioteca, listas y cola
 
-### Controles
+| Objetivo | Comandos dentro de F2 |
+| --- | --- |
+| Ver carpetas y actualizar | `:folders`, `:roots`, `:scan`. Usa `:unroot 2` para retirar la segunda raíz del catálogo sin borrar música |
+| Ver otros resultados | `:page 2 texto` muestra la segunda página de hasta 500 resultados. `:search texto` deja la consulta disponible para `:play-results` |
+| Agrupar un álbum | `:album 3`, `:assign 3 Favoritos`, `:collections`, `:collection 1`, `:unassign 3 Favoritos` |
+| Crear o editar una lista | `:new Viaje`, `:lists`, `:rename 1 Carretera`, `:show 1`, `:delete 1` |
+| Agregar pista o álbum | `:add 1 12`, `:add-album 1 3` |
+| Mover la cuarta pista al segundo lugar o retirar la segunda | `:move 1 4 2`, `:remove 1 2` |
+| Importar o exportar M3U o M3U8 | `:import D:\Listas\Viaje.m3u8`, `:export 1 D:\Listas\Nueva.m3u`. Usa un destino nuevo y rutas locales |
+| Reproducir | `:play-list 1`, `:play-album 3`, `:play-collection 1`, `:track 12` |
+| Editar cola | `:queue`, `:enqueue 12`, `:play-next 12`, `:qmove 4 2`, `:qremove 3`. Si retiras la pista actual termina de sonar |
+| Mezclar | `:shuffle track 42`, `:shuffle album 42`, `:shuffle off`. La semilla es opcional y reproduce el mismo orden para los mismos elementos pendientes |
+| Repetir | `:repeat off`, `:repeat one` o `:repeat all`. Para repetir un álbum, reprodúcelo como cola |
+| Consultar | `:history`, `:status`, `:lyrics` |
 
-- **X** activa o desactiva el ecualizador sin perder la curva. **0** devuelve todas las bandas a cero. **E** o **Esc** cierra el panel.
-- **Espacio** pausa o reanuda, **M** silencia y **N** o **P** cambia de pista.
-- El primer ajuste activa DSP. La curva se conserva durante la sesión. El modo Bit-Perfect omite el ecualizador. Antes de volver a ese modo con **B**, baja el volumen del amplificador porque se retira la atenuación digital.
+El escáner se ejecuta al inicio y cada minuto. Conserva las referencias a archivos ausentes y reconoce traslados cuando la huella de contenido coincide sin ambigüedad. Las hojas CUE usan INDEX 01 a 75 cuadros por segundo. Las pistas de la misma imagen pueden encadenarse sin reabrir la salida si el formato se mantiene. Otros reproductores pueden ignorar el comentario de extensión #THFI-CUE de listas exportadas y reproducir el archivo completo. Las letras tienen prioridad en un .lrc del mismo nombre, seguido del texto incrustado. Solo las letras con tiempos tienen línea activa.
 
-Se aplican transiciones suaves y un limitador de picos de muestra enlazado entre canales. Las bandas que exceden la capacidad de la frecuencia de salida se omiten. Para compilar en Linux con ALSA, consulta el README del proyecto.
+## Sonido
+
+**E** abre las 15 bandas de ±12 dB. Usa las flechas para cambiar la ganancia en pasos de 0.5 dB. Activar el procesamiento cambia a DSP. Bit-Perfect omite estos efectos. La ruta de señal indica si la salida realmente conserva los bits.
+
+| Ajuste | Ejemplo en F2 |
+| --- | --- |
+| Ganancia previa y Q del ecualizador | `:preamp -5.5`, `:q 1.8` |
+| Filtros paramétricos del 1 al 20 | `:peq 1 pk 1000 -2.5 1.4` usa número, tipo, Hz, dB y Q. Usa ls para graves y hs para agudos |
+| Audífonos y balance | `:crossfeed 0.25` entre 0 y 1, `:balance -0.1` entre −1 y 1. Cero desactiva el efecto |
+| Perfil y comparación | `:apo D:\EQ\Perfil.txt`, `:preset-save Casa`, `:presets`, `:preset Casa`, `:ab Casa` y luego `:ab` para alternar. El nivel se aproxima por respuesta en frecuencia |
+| Restablecer | `:preset-delete Casa`, `:flat` |
+| Convolución por FFT | `:fir D:\EQ\Impulso.wav` o `:fir off`. Usa la frecuencia de salida, un canal o tantos como la salida y hasta 65 536 muestras por canal |
+
+El importador lee perfiles paramétricos AutoEq y Equalizer APO con Preamp y Filter ON de tipo PK, LS o HS. No interpreta scripts, Include ni GraphicEQ. El archivo FIR se configura por separado de los presets.
+
+## Formatos y salidas
+
+- Opus, WavPack PCM y DFF con DST requieren ffmpeg y ffprobe en PATH. Para WavPack DSD instala también wvunpack. Estos programas no vienen en el ZIP. DST y WavPack DSD se convierten a PCM. Para DSF y DFF sin compresión sigue disponible DoP con un DAC compatible.
+- En Linux usa `terminal-hifi --device hw:0,0` para la salida directa. Para compartir el dispositivo usa `--dsp --device pipewire` o `--dsp --device pulse` con el complemento ALSA instalado. Estas salidas se marcan como compartidas y sin Bit-Perfect. Para DSD compartido añade `--dsd-pcm`.
+- La opción de compilación audio-core/asio prepara el formato de los búferes DSD. Todavía falta conectar un controlador ASIO de Windows. El ejecutable utiliza WASAPI.
+
+## Sesión y privacidad
+
+La configuración se guarda en config.toml. La biblioteca, las listas y la sesión se guardan en library.sqlite3. Las portadas del sistema usan covers. Se guarda el avance cada cinco segundos y al salir normalmente. Abre sin argumentos para recuperar la última cola en pausa. La precisión depende del decodificador y de la salida.
+
+| Sistema | Configuración | Datos |
+| --- | --- | --- |
+| Windows | %APPDATA%\TerminalHiFi | %LOCALAPPDATA%\TerminalHiFi |
+| Linux | ~/.config/terminal-hifi | ~/.local/share/terminal-hifi |
+
+Se respetan XDG_CONFIG_HOME y XDG_DATA_HOME. THFI_HOME sustituye ambos directorios para pruebas o uso portátil. Antes de actualizar, cierra el reproductor y copia esos directorios si ya tienes datos.
+
+Con la app abierta, ejecuta en otra terminal `terminal-hifi --remote status`. También admite play, pause, stop, next, prev, queue y search seguido del texto. En PowerShell puedes usar `.\terminal-hifi.exe --remote pause`. El transporte es local mediante tubería de Windows o socket Unix. Los controles multimedia usan SMTC o MPRIS2 con una sesión de escritorio compatible.
+
+La terminal detecta Kitty, iTerm2 y terminales que anuncian Sixel por variables de entorno. Usa THFI_GRAPHICS con auto, blocks, kitty, iterm2 o sixel. En caso de problemas elige blocks para usar los bloques de 24 bits.
+
+Las integraciones externas empiezan apagadas. Para enviar escuchas habilita solo la opción elegida en config.toml y configura sus variables de entorno. Last.fm y ListenBrainz requieren curl. No guardes secretos en el repositorio.
+
+| Opción | Variables | Información compartida |
+| --- | --- | --- |
+| lastfm | LASTFM_API_KEY, LASTFM_SECRET, LASTFM_SESSION | Artista, título y hora de escucha |
+| listenbrainz | LISTENBRAINZ_TOKEN | Artista, título y hora de escucha |
+| discord | DISCORD_CLIENT_ID | Artista y título mediante el cliente local de Discord |
+
+## Alcance de la versión de prueba
+
+Los ejecutables de Windows no llevan firma digital. Las pruebas automáticas usan señales sintéticas y salidas simuladas. Queda pendiente validar DAC físicos, controladores y accesibilidad de teclas y portadas en cada escritorio, así como cuentas externas reales. La versión estable anterior sigue disponible en https://github.com/edgarmonmu-o5/terminal-hifi/releases/tag/v0.9.0

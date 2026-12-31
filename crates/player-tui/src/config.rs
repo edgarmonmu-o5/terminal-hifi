@@ -113,7 +113,11 @@ impl Config {
         let dir = directory(false);
         fs::create_dir_all(&dir)?;
         let tmp = dir.join(format!(".config-{}.tmp", std::process::id()));
-        fs::write(&tmp, toml::to_string_pretty(self)?)?;
+        let data = toml::to_string_pretty(self)?;
+        if fs::read_to_string(dir.join("config.toml")).is_ok_and(|saved| saved == data) {
+            return Ok(());
+        }
+        fs::write(&tmp, data)?;
         fs::rename(tmp, dir.join("config.toml"))?;
         Ok(())
     }

@@ -27,6 +27,7 @@ pub struct State {
     pub last_save: Instant,
     pub retired: Option<u64>,
     pub next_id: u64,
+    writer: Option<std::thread::JoinHandle<Result<()>>>,
 }
 impl Default for State {
     fn default() -> Self {
@@ -38,6 +39,7 @@ impl Default for State {
             last_save: Instant::now(),
             retired: None,
             next_id: 1,
+            writer: None,
         }
     }
 }
@@ -145,7 +147,19 @@ impl App {
         self.scan();
         Ok(())
     }
-    pub fn checkpoint(&mut self) -> Result<()> {
+    pub fn checkpoint(&mut self, closing: bool) -> Result<()> {
+        if !closing && self.state.writer.as_ref().is_some_and(|w| !w.is_finished()) {
+            return Ok(());
+        }
+        let prior = self
+            .state
+            .writer
+            .take()
+            .map(|w| w.join().unwrap_or_else(|_| Err("Error de guardado".into())))
+            .transpose();
+        if !closing {
+            prior?;
+        }
         let Some(db) = &self.state.db else {
             return Ok(());
         };
@@ -167,7 +181,17 @@ impl App {
             history: self.state.history.clone(),
             order: self.state.order.clone(),
         };
-        db.save(&self.state.config.session, &serde_json::to_string(&s)?)?;
+        // Flush in order at shutdown. Avoid serializing a large queue on each UI tick.
+        let name = self.state.config.session.clone();
+        if closing {
+            db.save(&name, &serde_json::to_string(&s)?)?;
+        } else {
+            self.state.writer = Some(
+                std::thread::Builder::new()
+                    .name("thfi-session".into())
+                    .spawn(move || config::database()?.save(&name, &serde_json::to_string(&s)?))?,
+            );
+        }
         self.state.last_save = Instant::now();
         Ok(())
     }
