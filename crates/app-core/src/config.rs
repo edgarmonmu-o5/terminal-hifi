@@ -37,6 +37,9 @@ pub struct Config {
     pub lastfm: bool,
     pub listenbrainz: bool,
     pub discord: bool,
+    pub theme: String,
+    pub material: String,
+    pub transparency: f32,
     pub eq: Settings,
     pub presets: BTreeMap<String, Settings>,
 }
@@ -59,6 +62,9 @@ impl Default for Config {
             lastfm: false,
             listenbrainz: false,
             discord: false,
+            theme: "system".into(),
+            material: "mica".into(),
+            transparency: 0.65,
             eq: Settings::default(),
             presets: BTreeMap::new(),
         }

@@ -31,6 +31,9 @@ pub struct Panel {
     browsing: bool,
 }
 impl Panel {
+    pub fn scanning(&self) -> bool {
+        self.scan.is_some()
+    }
     pub fn move_by(&mut self, d: isize) {
         self.selected = self
             .selected
@@ -333,7 +336,7 @@ impl App {
             self.play_tracks(vec![t]);
         }
     }
-    fn play_tracks(&mut self, items: Vec<Track>) {
+    pub fn play_tracks(&mut self, items: Vec<Track>) {
         let queue: Vec<_> = items
             .into_iter()
             .filter(|t| t.available)
@@ -357,6 +360,9 @@ impl App {
         self.start_track(0);
     }
     pub fn command(&mut self, command: &str) -> Result<String> {
+        if command.trim() == "stop" {
+            self.count_audio(true);
+        }
         let mut args = command.split_whitespace();
         let op = args.next().unwrap_or("help");
         let rest = command.trim_start().get(op.len()..).unwrap_or("").trim();
@@ -533,6 +539,14 @@ impl App {
                     .map(|(_, s)| s)
                     .collect::<Vec<_>>()
                     .join("\n"));
+            }
+            "stats" => return Ok(serde_json::to_string(&db.summary()?)?),
+            "new-collection" => return Ok(format!("Colección #{}", db.new_collection(rest)?)),
+            "genres" => return Ok(db.genres()?.join(" · ")),
+            "genre" => show = Some(db.in_genre(rest)?),
+            "mkdir" => {
+                let path = std::path::Path::new(rest);
+                self.create_folder(path)?;
             }
             "folders" => return Ok(db.folders()?.join("\n")),
             "folder" => show = Some(db.in_folder(rest)?),

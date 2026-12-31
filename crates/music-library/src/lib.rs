@@ -11,6 +11,7 @@ use std::{
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 pub mod lists;
 pub mod scan;
+pub mod stats;
 pub mod text;
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 pub fn key(s: &str) -> String {
@@ -24,6 +25,8 @@ pub struct Track {
     pub id: i64,
     pub album_id: i64,
     pub source: Source,
+    #[serde(default)]
+    pub genre: String,
     pub album_artist: String,
     pub disc: u32,
     pub year: u32,
@@ -65,6 +68,9 @@ impl Library {
         if version == 0 {
             db.execute_batch(include_str!("schema.sql"))?;
         }
+        // Additive migration: v0.16 rejects user_version > 1. Keep the
+        // catalog version and independently version the listening journal.
+        db.execute_batch(include_str!("listening.sql"))?;
         Ok(Self { db })
     }
     pub fn search(&self, q: &str, limit: usize, offset: usize) -> Result<Vec<Track>> {
@@ -158,4 +164,30 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Track> {
     t.album_id = r.get(1)?;
     t.available = r.get(3)?;
     Ok(t)
+}
+
+impl Library {
+    pub fn new_collection(&self, name: &str) -> Result<i64> {
+        let name = name.trim().trim_matches('/');
+        if name.is_empty() {
+            return Err("Nombre vacío".into());
+        }
+        self.db.execute(
+            "INSERT INTO collections(name,words) VALUES(?,?)",
+            params![name, key(name)],
+        )?;
+        Ok(self.db.last_insert_rowid())
+    }
+    pub fn genres(&self) -> Result<Vec<String>> {
+        let mut stmt=self.db.prepare("SELECT DISTINCT json_extract(data,'$.genre') AS genre FROM tracks WHERE active AND genre<>'' ORDER BY genre COLLATE NOCASE")?;
+        Ok(stmt
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+    pub fn in_genre(&self, genre: &str) -> Result<Vec<Track>> {
+        let mut st=self.db.prepare("SELECT t.id,t.album,t.data,f.available FROM tracks t JOIN files f ON t.file=f.id WHERE t.active AND json_extract(t.data,'$.genre')=? COLLATE NOCASE ORDER BY t.album,t.disc,t.number")?;
+        Ok(st
+            .query_map([genre], row)?
+            .collect::<rusqlite::Result<_>>()?)
+    }
 }

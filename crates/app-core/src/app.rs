@@ -42,6 +42,7 @@ struct RgAnalysisJob {
 
 /// Estado reactivo de la TUI.
 pub struct App {
+    pub(crate) listening: crate::stats::Listening,
     pub presence: crate::social::Presence,
     pub system: crate::system::System,
     pub state: crate::queue::State,
@@ -96,6 +97,7 @@ impl App {
 
         Self {
             presence: Default::default(),
+            listening: Default::default(),
             system: Default::default(),
             state: Default::default(),
             library: Default::default(),
@@ -243,6 +245,7 @@ impl App {
 
     /// Inicia la reproducción de la pista en `index`.
     pub fn start_track(&mut self, index: usize) {
+        self.count_audio(true);
         if let Some(pb) = self.playback.take() {
             let _ = pb.stop();
         }
@@ -305,6 +308,7 @@ impl App {
     /// Actualiza vúmetro, espectro FFT, portada, análisis EBU R128 en segundo plano,
     /// transiciones Gapless y fin de pista en cada tick de UI.
     pub fn tick(&mut self) {
+        self.count_audio(false);
         self.poll_library();
         self.poll_system();
         self.poll_presence();
@@ -785,6 +789,7 @@ impl App {
         }
     }
     pub fn shutdown(&mut self) {
+        self.count_audio(true);
         if let Err(e) = self.checkpoint(true) {
             eprintln!("{e}");
         }

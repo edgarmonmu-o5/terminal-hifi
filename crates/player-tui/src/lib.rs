@@ -1,10 +1,2 @@
-//! Controlador común de la terminal y de la ventana nativa.
-pub mod app;
-pub mod browser;
-pub mod config;
-pub mod cover;
-pub mod ipc;
-pub mod library;
-pub mod queue;
-pub mod social;
-pub mod system;
+//! Compatibility facade for existing terminal and legacy desktop clients.
+pub use app_core::*;

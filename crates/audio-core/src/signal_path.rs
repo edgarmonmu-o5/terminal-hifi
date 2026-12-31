@@ -182,7 +182,10 @@ impl SignalPathInfo {
             )
         };
 
-        let decoder_detail = if matches!(
+        let native = p.is_dop && p.output_backend == "ASIO";
+        let decoder_detail = if native {
+            format!("DSD nativo · {} Hz · 1 bit", p.source_sample_rate * 16)
+        } else if matches!(
             p.source_codec.as_str(),
             "Opus" | "WavPack" | "DST" | "WavPack DSD"
         ) {
@@ -282,14 +285,22 @@ impl SignalPathInfo {
         } else {
             format!("{backend} · Compartida / NO Bit-Perfect")
         };
-        let output_detail = format!(
-            "{backend} · {} · {} Hz · {:?} ({}-bit) · Vol: {}",
-            p.output_device_name,
-            p.output_sample_rate,
-            p.output_container,
-            p.output_container.valid_bits(),
-            p.volume_mode.label()
-        );
+        let output_detail = if native {
+            format!(
+                "{} · DSD nativo · {} Hz · 1 bit",
+                p.output_device_name,
+                p.output_sample_rate * 16
+            )
+        } else {
+            format!(
+                "{backend} · {} · {} Hz · {:?} ({}-bit) · Vol: {}",
+                p.output_device_name,
+                p.output_sample_rate,
+                p.output_container,
+                p.output_container.valid_bits(),
+                p.volume_mode.label()
+            )
+        };
 
         let stages = vec![
             SignalPathStage {
@@ -321,7 +332,7 @@ impl SignalPathInfo {
             source_bits: p.source_bits,
             source_channels: p.source_channels,
             gapless_support: p.gapless_support,
-            is_dop: p.is_dop,
+            is_dop: p.is_dop && !native,
             dsd_to_pcm_active: p.dsd_to_pcm_active,
             resampler_active: p.resampler_active,
             replay_gain_active: p.replay_gain_active,

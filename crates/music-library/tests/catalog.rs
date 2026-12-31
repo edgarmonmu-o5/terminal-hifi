@@ -144,3 +144,25 @@ fn adding_sibling_keeps_cache_and_cover_changes_are_detected() {
         db.search("first", 1, 0).unwrap()[0].cover.clone().unwrap()
     );
 }
+
+#[test]
+fn genre_fts_and_collections_survive_reopen() {
+    use lofty::prelude::{Accessor, TagExt};
+    use lofty::tag::{Tag, TagType};
+    let d = Dir::new();
+    let path = d.0.join("sound.wav");
+    wav(&path);
+    let mut tag = Tag::new(TagType::Id3v2);
+    tag.set_genre("Electrónica".into());
+    tag.save_to_path(&path, Default::default()).unwrap();
+    let db_path = d.0.join("test.sqlite3");
+    let db = Library::open(&db_path).unwrap();
+    db.scan(std::slice::from_ref(&d.0)).unwrap();
+    assert_eq!(db.search("electronica", 50, 0).unwrap().len(), 1);
+    let id = db.new_collection("Estudio").unwrap();
+    drop(db);
+    let db = Library::open(&db_path).unwrap();
+    assert_eq!(db.genres().unwrap(), ["Electrónica"]);
+    assert_eq!(db.in_genre("Electrónica").unwrap().len(), 1);
+    assert_eq!(db.collections().unwrap()[0].0, id);
+}

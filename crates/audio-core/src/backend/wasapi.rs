@@ -216,10 +216,16 @@ impl AudioBackend for WasapiBackend {
             });
         }
 
+        #[cfg(feature = "asio")]
+        devices.extend(super::asio::windows::devices());
         Ok(devices)
     }
 
     fn open(&mut self, req: &StreamRequest, src: RenderSource) -> Result<Box<dyn OutputStream>> {
+        #[cfg(feature = "asio")]
+        if let Some(id) = req.device.as_deref().and_then(|s| s.strip_prefix("asio:")) {
+            return super::asio::windows::open(req, src, id);
+        }
         let req_owned = req.clone();
         let shared = Arc::clone(&src.shared);
         let (tx, rx) = mpsc::sync_channel::<Result<(NegotiatedFormat, String)>>(1);
