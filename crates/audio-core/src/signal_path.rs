@@ -91,6 +91,7 @@ pub struct SignalPathParams {
     pub resampler_active: bool,
     pub replay_gain_active: bool,
     pub applied_gain_db: f32,
+    pub equalizer_active: bool,
     pub software_volume_active: bool,
     pub tpdf_dither_active: bool,
     pub output_backend: String,
@@ -135,6 +136,7 @@ impl SignalPathInfo {
     pub fn build(p: SignalPathParams) -> Self {
         let dsp_bypassed = !p.resampler_active
             && !p.replay_gain_active
+            && !p.equalizer_active
             && !p.software_volume_active
             && !p.dsd_to_pcm_active
             && !p.tpdf_dither_active;
@@ -218,6 +220,9 @@ impl SignalPathInfo {
             }
             if p.replay_gain_active {
                 parts.push(format!("ReplayGain {:+.1} dB", p.applied_gain_db));
+            }
+            if p.equalizer_active {
+                parts.push("EQ 15 bandas".to_string());
             }
             if p.software_volume_active {
                 parts.push("Volumen 64-bit".to_string());
@@ -318,6 +323,7 @@ mod tests {
             resampler_active: false,
             replay_gain_active: false,
             applied_gain_db: 0.0,
+            equalizer_active: false,
             software_volume_active: false,
             tpdf_dither_active: false,
             output_backend: "WASAPI Exclusivo".into(),
@@ -347,6 +353,7 @@ mod tests {
             resampler_active: true,
             replay_gain_active: true,
             applied_gain_db: -4.5,
+            equalizer_active: false,
             software_volume_active: false,
             tpdf_dither_active: true,
             output_backend: "WASAPI Exclusivo".into(),

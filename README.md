@@ -1,6 +1,22 @@
-# Terminal Hi-Fi 0.8.0
+# Terminal Hi-Fi 0.9.0
 
 Reproductor de archivos locales con un motor compartido en Rust y C++17. Puedes usar la terminal en Windows y Linux o abrir la ventana de escritorio en Windows.
+
+[Descargar la versión 0.9.0 para Windows x64](https://github.com/edgarmonmu-o5/terminal-hifi/releases/tag/v0.9.0)
+
+## Ecualizador de 15 bandas
+
+Abre una pista y pulsa **E** o el botón **Ecualizador**. Arrastra un control vertical, usa la rueda sobre él o selecciona una frecuencia con ← y →. Las flechas ↑ y ↓ cambian el nivel en pasos de 1 dB, desde −12 hasta +12 dB. **X** permite comparar con la señal sin ecualizar, **0** restablece la curva y **E** o **Esc** cierra el panel.
+
+| Zona | Frecuencias |
+| --- | --- |
+| Graves | 25, 40, 63, 100 y 160 Hz |
+| Medios | 250, 400, 630, 1000 y 1600 Hz |
+| Agudos | 2.5, 4, 6.3, 10 y 16 kHz |
+
+El primer ajuste activa DSP. El modo Bit-Perfect omite la curva y conserva sus valores durante la sesión. Para DSD se usa la conversión a PCM en DSP. La salida DoP se mantiene al margen de los filtros.
+
+Se utilizan filtros de pico en doble precisión después del remuestreo y antes de la cuantización. Cada canal tiene memoria independiente. Los cambios se mezclan durante 10 ms y la protección de picos de muestra ajusta todos los canales por igual. Se omiten bandas a partir de la mitad de la frecuencia de salida. Con todos los niveles a cero, la etapa de ecualización se omite.
 
 ## Inicio rápido
 
@@ -122,6 +138,7 @@ El bucle WASAPI de salida (`thfi-render`) está diseñado con estas reglas.
 
 | Versión | Fecha | Enfoque principal |
 | --- | --- | --- |
+| **`v0.9.0`** | 2026-12-31 | Ecualizador de 15 bandas en Windows y terminal, limitador y publicación de ejecutables |
 | **`v0.8.0`** | 2026-12-31 | Ventana nativa de Windows, ALSA en Linux, silencio DoP, continuidad de la cola y fin del remuestreo |
 | **`v0.7.0`** | 2026-12-31 | Portada fija siempre en **Color HD 24-bit** con marco blanco (se elimina `[c]` y modos ASCII), **espectro FFT simétrico de 64 bandas** (`20 Hz ↔ 20 kHz`) y **Cola desplazable/navegable** (`↑`/`↓`, `PgUp`/`PgDn`, `Enter`) |
 | **`v0.6.0`** | 2026-12-30 | Soporte nativo optimizado para **`.dff` (Philips DSDIFF)** con decimación intercalada directa en C++17 (DSD64–DSD512), lectura de 512 KB, fusión multi-etiqueta (`DIIN` + `ID3v2`) y gradiente suave continuo en vúmetros y espectro FFT |

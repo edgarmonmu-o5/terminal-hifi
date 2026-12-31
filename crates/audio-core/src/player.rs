@@ -20,6 +20,7 @@ use crate::decoder::{
     can_decimate_dsd_to_pcm, is_dsd_path, open_decoder_with_dsd_mode, peek_dsd_rate,
 };
 use crate::dsp::DspGainProcessor;
+use crate::equalizer::{Equalizer, Settings};
 use crate::error::{AudioError, Result};
 use crate::format::{NegotiatedFormat, StreamFormat};
 use crate::metadata::{TrackMetadata, read_metadata};
@@ -55,6 +56,7 @@ pub struct PlaybackOptions {
     /// Estrategia de reproducción para archivos `.dsf` (DoP con fallback automático a C++ FIR PCM).
     pub dsd_preference: DsdPreference,
     /// Estado de la sesión aplicado antes de entregar el primer bloque.
+    pub equalizer: Settings,
     pub software_volume: f32,
     pub muted: bool,
     pub start_seconds: f64,
@@ -76,6 +78,7 @@ impl Default for PlaybackOptions {
             allow_resample_fallback: false,
             soft_crossfade: true,
             dsd_preference: DsdPreference::AutoDoPWithPcmFallback,
+            equalizer: Settings::default(),
             software_volume: 1.0,
             muted: false,
             start_seconds: 0.0,
@@ -92,8 +95,19 @@ struct DspRuntimeParams {
     replay_gain_mode: ReplayGainMode,
     preamp_db: f32,
     prevent_clipping: bool,
+    equalizer: Settings,
     software_volume: f32,
     soft_crossfade: bool,
+}
+
+impl DspRuntimeParams {
+    fn eq(&self) -> Settings {
+        if self.bit_perfect {
+            Settings::default()
+        } else {
+            self.equalizer
+        }
+    }
 }
 
 enum DecoderCommand {
@@ -335,6 +349,7 @@ impl Player {
             replay_gain_mode: opts.replay_gain_mode,
             preamp_db: snap_preamp_db(opts.preamp_db),
             prevent_clipping: opts.prevent_clipping,
+            equalizer: opts.equalizer,
             software_volume: opts.software_volume.clamp(0.0, 1.0),
             soft_crossfade: opts.soft_crossfade,
         };
@@ -364,6 +379,7 @@ impl Player {
             replay_gain_active,
             rg_db,
             sw_vol_active,
+            runtime_dsp.eq().active(negotiated.sample_rate),
             tpdf_active,
         );
 
@@ -454,6 +470,7 @@ fn build_signal_path(
     replay_gain_active: bool,
     applied_gain_db: f32,
     software_volume_active: bool,
+    equalizer_active: bool,
     tpdf_dither_active: bool,
 ) -> SignalPathInfo {
     SignalPathInfo::build(SignalPathParams {
@@ -472,7 +489,8 @@ fn build_signal_path(
         replay_gain_active,
         applied_gain_db,
         software_volume_active,
-        tpdf_dither_active,
+        equalizer_active,
+        tpdf_dither_active: tpdf_dither_active || equalizer_active,
         output_backend: backend_name.to_string(),
         output_device_name: negotiated.device_name.clone(),
         output_sample_rate: negotiated.sample_rate,
@@ -512,6 +530,7 @@ fn decode_thread_main(
 
     let mut resampler = build_resampler_if_needed(cur_fmt.sample_rate, out_rate, out_channels)?;
     let mut gain_proc = DspGainProcessor::new();
+    let mut eq = Equalizer::new(out_rate, out_channels, dsp.eq());
     let mut preloader = DualSourcePreloader::new();
     if let Some(path) = upcoming.pop_front() {
         preloader.preload_async(path, dsd_mode);
@@ -563,6 +582,7 @@ fn decode_thread_main(
                     };
                     if let Ok(actual) = replacement.seek(target_secs) {
                         decoder = replacement;
+                        eq = Equalizer::new(out_rate, out_channels, dsp.eq());
                         cur_fmt = current.source_format;
                         cur_codec = current.codec_info.clone();
                         cur_rg = current.metadata.replay_gain;
@@ -627,6 +647,7 @@ fn decode_thread_main(
                 }
                 DecoderCommand::UpdateDsp(new_dsp) => {
                     dsp = new_dsp;
+                    eq.update(dsp.eq());
                     refresh_live_signal_path(
                         &live,
                         &cur_codec,
@@ -699,6 +720,7 @@ fn decode_thread_main(
                     rs.flush_to_f64(&mut f64_buf)?;
                     if !f64_buf.is_empty() {
                         let (total_gain, _) = compute_total_linear_gain(&dsp, &cur_rg);
+                        eq.process(&mut f64_buf, total_gain, dsp.prevent_clipping);
                         out_buf.resize(f64_buf.len(), 0);
                         gain_proc.process_f64_to_i32(
                             &f64_buf,
@@ -792,6 +814,7 @@ fn decode_thread_main(
                                 valid_bits,
                                 resampler.as_mut(),
                                 &mut gain_proc,
+                                &mut eq,
                                 &mut f64_buf,
                                 &mut out_buf,
                             )?;
@@ -847,6 +870,7 @@ fn decode_thread_main(
             valid_bits,
             resampler.as_mut(),
             &mut gain_proc,
+            &mut eq,
             &mut f64_buf,
             &mut out_buf,
         )?;
@@ -882,6 +906,7 @@ fn process_block(
     valid_bits: u16,
     resampler: Option<&mut AudioResampler>,
     gain_proc: &mut DspGainProcessor,
+    eq: &mut Equalizer,
     f64_buf: &mut Vec<f64>,
     out_buf: &mut Vec<i32>,
 ) -> Result<()> {
@@ -900,9 +925,16 @@ fn process_block(
 
     let (total_gain, needs_gain) = compute_total_linear_gain(dsp, rg_tags);
 
-    if let Some(rs) = resampler {
+    if resampler.is_some() || (!dsp.bit_perfect && eq.active()) {
         f64_buf.clear();
-        rs.process_i32_to_f64(&adapted, f64_buf)?;
+        if let Some(rs) = resampler {
+            rs.process_i32_to_f64(&adapted, f64_buf)?;
+        } else {
+            f64_buf.extend(adapted.iter().map(|&v| f64::from(v) / 2147483648.));
+        }
+        if !dsp.bit_perfect {
+            eq.process(f64_buf, total_gain, dsp.prevent_clipping);
+        }
         out_buf.resize(f64_buf.len(), 0);
         gain_proc.process_f64_to_i32(
             f64_buf,
@@ -983,6 +1015,7 @@ fn refresh_live_signal_path(
         replay_gain_active,
         rg_db,
         sw_vol_active,
+        dsp.eq().active(negotiated.sample_rate),
         tpdf_active,
     );
 
@@ -1298,6 +1331,12 @@ impl Playback {
             self.volume_mode = VolumeControlMode::SoftwareDsp;
             self.volume = self.dsp_params.software_volume;
         }
+        let _ = self.cmd_tx.send(DecoderCommand::UpdateDsp(self.dsp_params));
+    }
+
+    /// Ajusta los filtros sin reiniciar la salida de audio.
+    pub fn set_equalizer(&mut self, settings: Settings) {
+        self.dsp_params.equalizer = settings;
         let _ = self.cmd_tx.send(DecoderCommand::UpdateDsp(self.dsp_params));
     }
 

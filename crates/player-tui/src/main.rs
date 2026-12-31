@@ -156,6 +156,14 @@ fn run_tui_loop(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> Resul
                         app.handle_browser_key(key);
                     } else {
                         match key.code {
+                            KeyCode::Char('e' | 'E') => app.eq_open = !app.eq_open,
+                            KeyCode::Esc if app.eq_open => app.eq_open = false,
+                            KeyCode::Left if app.eq_open => app.select_band(-1),
+                            KeyCode::Right if app.eq_open => app.select_band(1),
+                            KeyCode::Up if app.eq_open => app.change_band(1),
+                            KeyCode::Down if app.eq_open => app.change_band(-1),
+                            KeyCode::Char('0') if app.eq_open => app.reset_eq(),
+                            KeyCode::Char('x' | 'X') if app.eq_open => app.toggle_eq(),
                             KeyCode::Char(' ') => app.toggle_pause(),
                             KeyCode::Left => app.seek_relative(-5.0),
                             KeyCode::Right => app.seek_relative(5.0),
@@ -223,6 +231,6 @@ fn print_help() {
          Atajos durante la reproducción:\n  \
            [Espacio] Pausa/Reanudar | [o/Tab] Abrir Explorador | [↑/↓ + Enter] Navegar/Reproducir Cola\n  \
            [←/→] -5s/+5s | [n/p] Sig/Ant | [+/-] Volumen | [m] Silenciar (PCM o DoP) | [b] Bit-Perfect/DSP\n  \
-           [r] ReplayGain | [t] Events/Polling | [a] Analizar ReplayGain EBU R128 | [q/Esc] Salir"
+           [e] Ecualizador de 15 bandas | [r] ReplayGain | [t] Events/Polling | [a] Analizar ReplayGain EBU R128 | [q/Esc] Salir"
     );
 }
