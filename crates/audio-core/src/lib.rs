@@ -12,6 +12,7 @@
 pub mod backend;
 pub mod decoder;
 pub mod dsp;
+pub mod equalizer;
 pub mod error;
 pub mod format;
 pub mod metadata;
@@ -26,12 +27,12 @@ pub use backend::{
     AudioBackend, DeviceInfo, OutputStream, RenderSource, SharedState, StreamRequest,
     default_backend,
 };
+pub use decoder::dsd::DsdPreference;
 pub use decoder::{
     CodecInfo, Decoder, DffDecoder, DffHeader, DsdOutputMode, DsfDecoder, DsfHeader,
     DualSourcePreloader, PreloadedTrack, can_decimate_dsd_to_pcm, dop_pack, dop_rate, is_dsd_path,
     is_supported_audio_path, open_decoder, open_decoder_with_dsd_mode, peek_dsd_rate,
 };
-pub use decoder::dsd::DsdPreference;
 pub use dsp::{CPP_DSP_ACTIVE, DsdFirDecimator, DspGainProcessor};
 pub use error::{AudioError, Result};
 pub use format::{

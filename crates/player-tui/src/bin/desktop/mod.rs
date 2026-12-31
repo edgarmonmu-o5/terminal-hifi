@@ -17,6 +17,7 @@ use windows_sys::{
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             Controls::Dialogs::*,
+            Input::KeyboardAndMouse::{ReleaseCapture, SetCapture},
             Shell::{DragAcceptFiles, DragFinish, DragQueryFileW, HDROP},
             WindowsAndMessaging::*,
         },
@@ -38,6 +39,10 @@ enum Action {
     Gain,
     Analyze,
     Track(usize),
+    Eq,
+    EqToggle,
+    EqReset,
+    Band(usize),
 }
 
 struct Window {
@@ -46,6 +51,7 @@ struct Window {
     rows: usize,
     buttons: Vec<(RECT, Action)>,
     hover: Option<Action>,
+    drag: Option<(usize, RECT)>,
     cover: Option<Vec<u32>>,
 }
 thread_local! {
@@ -115,6 +121,9 @@ impl Window {
         let prev = self.app.current_idx;
         let a = &mut self.app;
         match action {
+            Action::Eq => a.eq_open = !a.eq_open,
+            Action::EqToggle => a.toggle_eq(),
+            Action::EqReset => a.reset_eq(),
             Action::Play => a.toggle_pause(),
             Action::Next => a.next_track(),
             Action::Previous => a.prev_track(),
@@ -166,6 +175,7 @@ pub fn run() -> Result<(), String> {
             rows: 1,
             buttons: Vec::new(),
             hover: None,
+            drag: None,
             cover: None,
         })
     });
@@ -273,11 +283,30 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 }
                 with_window(|ui| ui.tick());
             }
-            WM_MOUSEMOVE | WM_LBUTTONUP => {
+            WM_CAPTURECHANGED => with_window(|ui| ui.drag = None),
+            WM_LBUTTONDOWN | WM_MOUSEMOVE | WM_LBUTTONUP => {
                 let (x, y) = (lp as i16 as i32, (lp >> 16) as i16 as i32);
                 let mut open = None;
                 with_window(|ui| {
                     let hit = ui.hit(x, y);
+                    if msg == WM_LBUTTONDOWN
+                        && let Some((Action::Band(i), _)) = hit
+                        && let Some((r, _)) = ui.buttons.iter().find(|(_, a)| *a == Action::Band(i))
+                    {
+                        ui.drag = Some((i, *r));
+                        SetCapture(hwnd);
+                    }
+                    if let Some((i, r)) = ui.drag {
+                        let pct = (y - r.top) as f64 / (r.bottom - r.top - 1).max(1) as f64;
+                        ui.app
+                            .set_band(i, (12. - 24. * pct.clamp(0., 1.)).round() as i8);
+                        if msg == WM_LBUTTONUP {
+                            ui.drag = None;
+                            ReleaseCapture();
+                        }
+                        InvalidateRect(hwnd, null(), 0);
+                        return;
+                    }
                     ui.hover = hit.map(|v| v.0);
                     if hit.is_some() {
                         SetCursor(LoadCursorW(null_mut(), IDC_HAND));
@@ -297,6 +326,14 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 }
             }
             WM_MOUSEWHEEL => with_window(|ui| {
+                if ui.app.eq_open {
+                    if let Some(Action::Band(i)) = ui.hover {
+                        ui.app.eq_band = i;
+                        ui.app
+                            .change_band(if (wp >> 16) as i16 > 0 { 1 } else { -1 });
+                    }
+                    return;
+                }
                 let delta = if (wp >> 16) as i16 > 0 { -3 } else { 3 };
                 ui.first = ui
                     .first
@@ -322,6 +359,14 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                     browse(hwnd, false);
                 } else {
                     with_window(|ui| match wp {
+                        0x45 => ui.act(Action::Eq, 0.),
+                        0x1b if ui.app.eq_open => ui.app.eq_open = false,
+                        0x25 if ui.app.eq_open => ui.app.select_band(-1),
+                        0x27 if ui.app.eq_open => ui.app.select_band(1),
+                        0x26 if ui.app.eq_open => ui.app.change_band(1),
+                        0x28 if ui.app.eq_open => ui.app.change_band(-1),
+                        0x30 | 0x60 if ui.app.eq_open => ui.app.reset_eq(),
+                        0x58 if ui.app.eq_open => ui.app.toggle_eq(),
                         32 => ui.act(Action::Play, 0.0),
                         0x4e => ui.act(Action::Next, 0.0),
                         0x50 => ui.act(Action::Previous, 0.0),

@@ -61,6 +61,9 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
 
     draw_footer(frame, app, rows[2]);
 
+    if app.eq_open {
+        draw_eq(frame, app, area);
+    }
     if app.browser.is_open() {
         draw_browser_modal(frame, app, area);
     }
@@ -613,7 +616,7 @@ fn draw_footer(frame: &mut Frame, app: &App, area: Rect) {
     let lines = vec![
         Line::from(status_spans),
         Line::from(Span::styled(
-            " [Espacio] Pausa · [o] Abrir · [↑/↓/Enter] Cola · [←/→] ±5s · [n/p] Sig/Ant · [+/-] Vol · [m] Mute · [b] Bit-Perfect · [r] RG · [t] Poll · [a] RG EBU · [q] Salir",
+            " [Espacio] Pausa · [o] Abrir · [e] EQ · [↑/↓/Enter] Cola · [←/→] ±5s · [n/p] Sig/Ant · [+/-] Vol · [m] Mute · [b] Bit-Perfect · [r] RG · [t] Poll · [a] RG EBU · [q] Salir",
             Style::default().fg(Color::DarkGray),
         )),
     ];
@@ -828,6 +831,65 @@ fn fmt_time(secs: f64) -> String {
     let mins = total / 60;
     let rem = total % 60;
     format!("{mins:02}:{rem:02}")
+}
+
+fn draw_eq(frame: &mut Frame, app: &App, area: Rect) {
+    use audio_core::equalizer::HZ;
+    let width = area.width.min(72);
+    let height = area.height.min(20);
+    let r = Rect::new(
+        area.x + (area.width - width) / 2,
+        area.y + (area.height - height) / 2,
+        width,
+        height,
+    );
+    frame.render_widget(Clear, r);
+    let status = if app.eq_enabled() {
+        "Activo"
+    } else if app.opts.bit_perfect {
+        "Bit-Perfect · sin EQ"
+    } else {
+        "Apagado"
+    };
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(Color::Cyan))
+        .title(format!(" Ecualizador · 15 bandas · {status} "));
+    let visible = usize::from(height.saturating_sub(5)).clamp(1, 15);
+    let start = app.eq_band.saturating_sub(visible / 2).min(15 - visible);
+    let mut lines = Vec::new();
+    for (i, hz) in HZ.iter().enumerate().skip(start).take(visible) {
+        let db = app.opts.equalizer.db[i];
+        let selected = i == app.eq_band;
+        let col = if selected {
+            Color::LightCyan
+        } else {
+            Color::Gray
+        };
+        let mut bar = String::new();
+        if width >= 48 {
+            for pos in -12..=12 {
+                bar.push(if pos == db {
+                    '●'
+                } else if pos == 0 {
+                    '│'
+                } else if pos > db.min(0) && pos < db.max(0) {
+                    '━'
+                } else {
+                    '─'
+                });
+            }
+        }
+        let marker = if selected { "▶" } else { " " };
+        lines.push(Line::from(Span::styled(
+            format!(" {marker} {hz:5} Hz  {db:+3} dB  {bar}"),
+            Style::default().fg(col),
+        )));
+    }
+    lines.push(Line::from(" ←/→ Banda   ↑/↓ ±1 dB"));
+    lines.push(Line::from(" X Activar/apagar   0 Plano"));
+    lines.push(Line::from(" E/Esc Cerrar"));
+    frame.render_widget(Paragraph::new(lines).block(block), r);
 }
 
 #[cfg(test)]

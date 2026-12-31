@@ -211,44 +211,59 @@ fn layout(ui: &mut Window, dc: HDC, w: i32, h: i32) {
         "Abrir música",
         true,
     );
+    c.button(
+        rect(w - 461, 18, 148, 38),
+        Action::Eq,
+        if a.eq_open {
+            "Volver a la cola"
+        } else if a.eq_enabled() {
+            "Ecualizador · ON"
+        } else {
+            "Ecualizador"
+        },
+        a.eq_open,
+    );
     c.shape(rect(x, 73, w - 56, 1), SOFT, 0);
     let s = (h - 401).clamp(166, 326).min(width - 24);
-    c.art(
-        (split - s) / 2,
-        94,
-        s,
-        a.cover.image().zip(ui.cover.as_ref()),
-    );
-    let y = 105 + s;
-    let title = current
-        .map(|e| a.current_meta.display_title(&e.path))
-        .unwrap_or_else(|| "Elige tu música".into());
-    let subtitle = if current.is_some() {
-        format!(
-            "{}  ·  {}",
-            a.current_meta.display_artist(),
-            a.current_meta.display_album()
-        )
-    } else {
-        "Arrastra un álbum o abre archivos de audio".into()
-    };
-    c.label(rect(x, y, width, 37), &title, 24, TEXT, true);
-    c.label(rect(x, y + 37, width, 25), &subtitle, 15, DIM, true);
     let base = h - 177;
-    for (i, &v) in a.spectrum.iter().enumerate() {
-        let i = i as i32;
-        let norm = (base - y - 72).clamp(5, 84) as f32;
-        let height = (v * norm) as i32 + 2;
-        c.shape(
-            rect(
-                x + width * i / 64,
-                base - height,
-                (width / 64 - 2).max(1),
-                height,
-            ),
-            if active { MINT } else { FOCUS },
-            2,
+    if !a.eq_open {
+        c.art(
+            (split - s) / 2,
+            94,
+            s,
+            a.cover.image().zip(ui.cover.as_ref()),
         );
+        let y = 105 + s;
+        let title = current
+            .map(|e| a.current_meta.display_title(&e.path))
+            .unwrap_or_else(|| "Elige tu música".into());
+        let subtitle = if current.is_some() {
+            format!(
+                "{}  ·  {}",
+                a.current_meta.display_artist(),
+                a.current_meta.display_album()
+            )
+        } else {
+            "Arrastra un álbum o abre archivos de audio".into()
+        };
+        c.label(rect(x, y, width, 37), &title, 24, TEXT, true);
+        c.label(rect(x, y + 37, width, 25), &subtitle, 15, DIM, true);
+
+        for (i, &v) in a.spectrum.iter().enumerate() {
+            let i = i as i32;
+            let norm = (base - y - 72).clamp(5, 84) as f32;
+            let height = (v * norm) as i32 + 2;
+            c.shape(
+                rect(
+                    x + width * i / 64,
+                    base - height,
+                    (width / 64 - 2).max(1),
+                    height,
+                ),
+                if active { MINT } else { FOCUS },
+                2,
+            );
+        }
     }
     let pos = pb.map_or(0., |p| p.position_secs());
     let duration = pb.and_then(|p| p.duration_secs()).unwrap_or(0.);
@@ -287,48 +302,52 @@ fn layout(ui: &mut Window, dc: HDC, w: i32, h: i32) {
         false,
     );
 
-    c.shape(rect(split, 92, right, h - 270), PANEL, 18);
-    c.label(
-        rect(split + 18, 100, right - 36, 38),
-        &format!("Cola de reproducción   ·   {}", a.queue.len()),
-        17,
-        TEXT,
-        false,
-    );
-    ui.rows = ((h - 336) / 39).max(1) as usize;
-    ui.first = ui.first.min(a.queue.len().saturating_sub(ui.rows));
-    if a.queue.is_empty() {
+    if !a.eq_open {
+        c.shape(rect(split, 92, right, h - 270), PANEL, 18);
         c.label(
-            rect(split + 14, 158, right - 28, 40),
-            "Aquí aparecerán tus pistas",
-            15,
-            DIM,
-            true,
-        );
-    }
-    for (n, entry) in a.queue.iter().enumerate().skip(ui.first).take(ui.rows) {
-        let yy = 145 + (n - ui.first) as i32 * 39;
-        let r = rect(split + 8, yy, right - 16, 36);
-        let selected = a.current_idx == n;
-        if selected || c.hover == Some(Action::Track(n)) {
-            c.shape(r, if selected { 0x243d38 } else { SOFT }, 9);
-        }
-        let col = if selected { MINT } else { TEXT };
-        c.label(
-            rect(split + 15, yy, 36, 36),
-            &format!("{:02}", n + 1),
-            13,
-            if selected { MINT } else { DIM },
-            true,
-        );
-        c.label(
-            rect(split + 59, yy, right - 78, 36),
-            &entry.display_label,
-            15,
-            col,
+            rect(split + 18, 100, right - 36, 38),
+            &format!("Cola de reproducción   ·   {}", a.queue.len()),
+            17,
+            TEXT,
             false,
         );
-        c.buttons.push((r, Action::Track(n)));
+        ui.rows = ((h - 336) / 39).max(1) as usize;
+        ui.first = ui.first.min(a.queue.len().saturating_sub(ui.rows));
+        if a.queue.is_empty() {
+            c.label(
+                rect(split + 14, 158, right - 28, 40),
+                "Aquí aparecerán tus pistas",
+                15,
+                DIM,
+                true,
+            );
+        }
+        for (n, entry) in a.queue.iter().enumerate().skip(ui.first).take(ui.rows) {
+            let yy = 145 + (n - ui.first) as i32 * 39;
+            let r = rect(split + 8, yy, right - 16, 36);
+            let selected = a.current_idx == n;
+            if selected || c.hover == Some(Action::Track(n)) {
+                c.shape(r, if selected { 0x243d38 } else { SOFT }, 9);
+            }
+            let col = if selected { MINT } else { TEXT };
+            c.label(
+                rect(split + 15, yy, 36, 36),
+                &format!("{:02}", n + 1),
+                13,
+                if selected { MINT } else { DIM },
+                true,
+            );
+            c.label(
+                rect(split + 59, yy, right - 78, 36),
+                &entry.display_label,
+                15,
+                col,
+                false,
+            );
+            c.buttons.push((r, Action::Track(n)));
+        }
+    } else {
+        draw_equalizer(&mut c, a, w, base);
     }
     let muted = pb.is_some_and(|p| p.is_muted());
     let volume = pb.map_or(1., |p| f64::from(p.volume()));
@@ -404,5 +423,93 @@ fn layout(ui: &mut Window, dc: HDC, w: i32, h: i32) {
         14,
         DIM,
         false,
+    );
+}
+
+fn draw_equalizer(c: &mut Canvas<'_>, a: &App, w: i32, base: i32) {
+    use audio_core::equalizer::{HZ, LABELS};
+    let on = a.eq_enabled();
+    let accent = if on { MINT } else { DIM };
+    c.shape(rect(28, 90, w - 56, base - 90), PANEL, 18);
+    c.label(
+        rect(50, 100, 300, 40),
+        "Ecualizador · 15 bandas",
+        21,
+        TEXT,
+        false,
+    );
+    c.button(
+        rect(w - 306, 103, 112, 34),
+        Action::EqReset,
+        "Plano  ·  0",
+        false,
+    );
+    c.button(
+        rect(w - 183, 103, 132, 34),
+        Action::EqToggle,
+        if on {
+            "Activo  ·  X"
+        } else {
+            "Activar  ·  X"
+        },
+        on,
+    );
+    let top = 184;
+    let bottom = base - 78;
+    let mid = (top + bottom) / 2;
+    let left = 93;
+    let span = w - left - 46;
+    for (n, db) in ["+12", "+6", "0 dB", "−6", "−12"].iter().enumerate() {
+        let y = top + (bottom - top) * n as i32 / 4;
+        c.label(rect(37, y - 11, 51, 22), db, 13, DIM, true);
+        c.shape(rect(left, y, span, 1), if n == 2 { DIM } else { SOFT }, 0);
+    }
+    for (i, label) in LABELS.iter().enumerate() {
+        let x = left + span * i as i32 / 15;
+        let width = left + span * (i as i32 + 1) / 15 - x;
+        let center = x + width / 2;
+        let db = a.opts.equalizer.db[i];
+        let y = top + ((12 - i32::from(db)) * (bottom - top) + 12) / 24;
+        let focus = c.hover == Some(Action::Band(i)) || a.eq_band == i;
+        let color = if focus { TEXT } else { accent };
+        if focus {
+            c.shape(rect(x + 2, 147, width - 4, 27), FOCUS, 10);
+        }
+        c.label(rect(x, 147, width, 27), &format!("{db:+}"), 15, color, true);
+        c.shape(rect(center - 2, top, 5, bottom - top + 1), FOCUS, 5);
+        c.shape(
+            rect(center - 2, y.min(mid), 5, (y - mid).abs() + 1),
+            accent,
+            4,
+        );
+        c.shape(rect(center - 11, y - 6, 23, 13), color, 7);
+        c.shape(rect(center - 7, y, 15, 1), PANEL, 0);
+        let valid = a
+            .current_signal_path
+            .as_ref()
+            .is_none_or(|p| HZ[i] * 2 < p.output_sample_rate);
+        c.label(
+            rect(x, bottom + 10, width, 26),
+            label,
+            14,
+            if valid { color } else { FOCUS },
+            true,
+        );
+        c.buttons
+            .push((rect(x, top, width, bottom - top + 1), Action::Band(i)));
+    }
+    let hint = if a.opts.bit_perfect {
+        "Bit-Perfect · Al ajustar una banda se activará DSP"
+    } else if on {
+        "Arrastra o usa las flechas · X para comparar · E para cerrar"
+    } else {
+        "Ecualizador apagado · X para activar"
+    };
+    c.label(
+        rect(50, base - 39, w - 100, 29),
+        &format!("{} Hz    ·    {}", HZ[a.eq_band], hint),
+        14,
+        DIM,
+        true,
     );
 }

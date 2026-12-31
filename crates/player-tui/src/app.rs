@@ -39,6 +39,8 @@ struct RgAnalysisJob {
 pub struct App {
     pub player: Player,
     pub opts: PlaybackOptions,
+    pub eq_open: bool,
+    pub eq_band: usize,
     pub queue: Vec<QueueEntry>,
     pub current_idx: usize,
     pub queue_selected: usize,
@@ -86,6 +88,8 @@ impl App {
         Self {
             player,
             opts,
+            eq_open: false,
+            eq_band: 8,
             queue,
             current_idx: 0,
             queue_selected: 0,
@@ -452,6 +456,48 @@ impl App {
         }
     }
 
+    pub fn eq_enabled(&self) -> bool {
+        !self.opts.bit_perfect && self.opts.equalizer.enabled
+    }
+    fn sync_eq(&mut self) {
+        if self.opts.equalizer.enabled && self.opts.bit_perfect {
+            self.toggle_bit_perfect();
+        } else if let Some(p) = self.playback.as_mut() {
+            p.set_equalizer(self.opts.equalizer);
+        }
+    }
+    pub fn toggle_eq(&mut self) {
+        self.opts.equalizer.enabled = !self.eq_enabled();
+        self.sync_eq();
+    }
+    pub fn reset_eq(&mut self) {
+        self.opts.equalizer.db = [0; 15];
+        if !self.opts.bit_perfect {
+            self.sync_eq();
+        }
+    }
+    pub fn select_band(&mut self, step: isize) {
+        self.eq_band = self.eq_band.saturating_add_signed(step).min(14);
+    }
+    pub fn change_band(&mut self, step: i8) {
+        self.set_band(
+            self.eq_band,
+            self.opts.equalizer.db[self.eq_band].saturating_add(step),
+        );
+    }
+    pub fn set_band(&mut self, i: usize, db: i8) {
+        if i >= 15 {
+            return;
+        }
+        self.eq_band = i;
+        let db = db.clamp(-12, 12);
+        if self.opts.equalizer.db[i] == db {
+            return;
+        }
+        self.opts.equalizer.db[i] = db;
+        self.opts.equalizer.enabled = true;
+        self.sync_eq();
+    }
     pub fn toggle_bit_perfect(&mut self) {
         self.opts.bit_perfect = !self.opts.bit_perfect;
         self.opts.allow_resample_fallback = !self.opts.bit_perfect;
@@ -955,6 +1001,30 @@ mod tests {
             assert!(Instant::now() < deadline, "la cola dejó de producir audio");
             thread::sleep(Duration::from_millis(2));
         }
+    }
+
+    #[test]
+    fn equalizer_changes_pcm_and_bit_perfect_bypasses_it_after_reopen() {
+        let path = write_test_wav(48000, 48000);
+        let (mut a, sink) = session(vec![path.clone()], true);
+        let original = read(&sink, 480);
+        a.set_band(8, 6);
+        assert!(a.eq_enabled());
+        let boosted = read(&sink, 480);
+        let peak = |s: &[i32]| s.iter().map(|v| v.unsigned_abs()).max().unwrap() as f64;
+        assert!((1.98..2.02).contains(&(peak(&boosted) / peak(&original))));
+        a.toggle_bit_perfect();
+        assert!(!a.eq_enabled());
+        assert_eq!(read(&sink, 480), original);
+        assert_eq!(a.opts.equalizer.db[8], 6);
+        a.change_band(20);
+        assert_eq!(a.opts.equalizer.db[8], 12);
+        a.toggle_eq();
+        assert!(!a.eq_enabled());
+        a.reset_eq();
+        assert_eq!(a.opts.equalizer.db, [0; 15]);
+        a.shutdown();
+        let _ = fs::remove_file(path);
     }
 
     #[test]
