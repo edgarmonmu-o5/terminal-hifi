@@ -180,7 +180,9 @@ mod platform {
                     return Err(io::Error::last_os_error());
                 }
                 let _ = handle(&mut file, &tx);
-                let _ = file.flush();
+                // File::flush is a no-op. Let the client consume the reply
+                // before DisconnectNamedPipe discards unread data.
+                windows_sys::Win32::Storage::FileSystem::FlushFileBuffers(h);
                 DisconnectNamedPipe(h);
             }
         }

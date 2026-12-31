@@ -33,8 +33,8 @@ jobs:
           sudo apt-get install -y libasound2-dev ffmpeg wavpack
           python3 scripts/codec_fixtures.py "$RUNNER_TEMP/fixtures"
           echo "THFI_FIXTURES=$RUNNER_TEMP/fixtures" >> "$GITHUB_ENV"
-      - run: cargo +stable test --locked --workspace
-      - run: cargo +stable test --locked --workspace --features audio-core/rt-alloc-check,audio-core/asio
+      - run: cargo +stable --config .github/test.toml test --locked --workspace
+      - run: cargo +stable --config .github/test.toml test --locked --workspace --features audio-core/rt-alloc-check,audio-core/asio
   release:
     needs: test
     if: github.ref == 'refs/heads/main'

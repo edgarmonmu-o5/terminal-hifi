@@ -348,7 +348,7 @@ mod tests {
 
     #[test]
     fn verifies_bit_perfect_and_detects_dsp_modifications() {
-        let bp = SignalPathInfo::build(SignalPathParams {
+        let mut params = SignalPathParams {
             source_codec: "FLAC".into(),
             source_container: "FLAC".into(),
             source_sample_rate: 96_000,
@@ -375,7 +375,25 @@ mod tests {
             exclusive_mode: true,
             timing_mode: WasapiTimingMode::Events,
             volume_mode: VolumeControlMode::HardwareEndpoint,
-        });
+        };
+        let bp = SignalPathInfo::build(params.clone());
+        params.exclusive_mode = false;
+        params.output_backend = "ALSA".into();
+        params.output_device_name = "pipewire".into();
+        let shared = SignalPathInfo::build(params.clone());
+        assert!(!shared.bit_perfect_verified);
+        assert!(shared.stages[3].detail.contains("NO Bit-Perfect"));
+        params.settings.enabled = true;
+        params.settings.balance = 0.25;
+        params.settings.crossfeed = 0.2;
+        params.settings.preamp = -4.5;
+        params.settings.filters[0].db = 3.;
+        params.equalizer_active = true;
+        params.fir = true;
+        let active = SignalPathInfo::build(params);
+        for label in ["Balance", "Crossfeed", "PEQ", "FIR WAV", "Preamp"] {
+            assert!(active.stages[2].detail.contains(label));
+        }
         assert!(bp.bit_perfect_verified);
         assert!(bp.dsp_bypassed);
         assert_eq!(bp.stages.len(), 4);

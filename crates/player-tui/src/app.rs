@@ -1076,8 +1076,23 @@ mod tests {
         let paths: Vec<_> = (0..3).map(|_| write_test_wav(48000, 960)).collect();
         let (mut a, sink) = session(paths.clone(), true);
         read(&sink, 120);
+        // Exercise replacement of an already decoded successor, even on
+        // a slow runner. Wait for actual PCM, not a guessed decode time.
+        let wait_for_frames = |n: usize| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while sink.lock().unwrap().as_ref().unwrap().samples.slots() < n * 2 {
+                assert!(
+                    Instant::now() < deadline,
+                    "missing buffered PCM at {n} frames"
+                );
+                thread::sleep(Duration::from_millis(2));
+            }
+        };
+        wait_for_frames(3 * 960 - 120);
         a.edit(2, Some(1)).unwrap();
-        thread::sleep(Duration::from_millis(70));
+        // Stale data stays in the FIFO until the boundary, followed by
+        // the first newly decoded replacement packet.
+        wait_for_frames(4 * 960 - 120);
         assert_eq!(a.playback.as_ref().unwrap().current_path(), paths[0]);
         read(&sink, 850);
         a.tick();

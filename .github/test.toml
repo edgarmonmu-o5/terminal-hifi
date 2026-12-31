@@ -1,0 +1,2 @@
+[profile.test.package."*"]
+opt-level = 0

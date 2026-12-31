@@ -46,6 +46,10 @@ fn write_temp_dff(interleaved_dsd: &[u8]) -> PathBuf {
     diin.extend_from_slice(&12u64.to_be_bytes());
     diin.extend_from_slice(&8u32.to_be_bytes());
     diin.extend_from_slice(b"Test DFF");
+    diin.extend_from_slice(b"DIAR");
+    diin.extend_from_slice(&12u64.to_be_bytes());
+    diin.extend_from_slice(&8u32.to_be_bytes());
+    diin.extend_from_slice(b"Victoria");
 
     let mut body = Vec::new();
     body.extend_from_slice(b"FVER");
@@ -178,4 +182,13 @@ fn analyze_replaygain_on_silent_dff_decimates_pcm_instead_of_dop() {
         "el análisis EBU R128 de un .dff silencioso debe usar PCM decimado (pico < 0.01), obtenido {}",
         rg.track_peak
     );
+}
+
+#[test]
+fn reads_diin_artist_and_title() {
+    let path = write_temp_dff(&[0x69u8; 8192]);
+    let m = audio_core::read_metadata(&path);
+    fs::remove_file(path).unwrap();
+    assert_eq!(m.artist.as_deref(), Some("Victoria"));
+    assert_eq!(m.title.as_deref(), Some("Test DFF"));
 }

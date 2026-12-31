@@ -37,7 +37,7 @@ fn digest(path: &Path) -> Result<String> {
     }
     Ok(h.finalize().to_string())
 }
-fn inspect(path: &Path, mut parts: Vec<Source>) -> Vec<Track> {
+fn inspect(path: &Path, mut parts: Vec<Source>, folder_cover: Option<String>) -> Vec<Track> {
     let m = audio_core::read_metadata(path);
     let mut t = Track {
         disc: m.disc_number.unwrap_or(1),
@@ -48,7 +48,9 @@ fn inspect(path: &Path, mut parts: Vec<Source>) -> Vec<Track> {
             .clone()
             .or_else(|| m.artist.clone())
             .unwrap_or_default(),
-        cover: audio_core::read_cover_art(path).map(|v| blake3::hash(&v).to_string()),
+        cover: audio_core::metadata::read_embedded_cover_art(path)
+            .map(|v| blake3::hash(&v).to_string())
+            .or(folder_cover),
         available: true,
         ..Default::default()
     };
@@ -148,6 +150,9 @@ impl Library {
         }
         let mut paths: Vec<_> = files.iter().collect();
         paths.sort();
+        // Inspect the directory once per album. New unrelated siblings must not
+        // trigger a full rehash of all existing (possibly multi-GB) audio files.
+        let mut covers = HashMap::new();
         let mut count = 0;
         for path in paths {
             let Some(root) = online.iter().find(|r| path.starts_with(r)) else {
@@ -159,11 +164,20 @@ impl Library {
             };
             let Ok(meta) = path.metadata() else { continue };
             let parts = cues.remove(path).unwrap_or_default();
+            let (art_stamp, art_path, art_hash) = covers.entry(folder).or_insert_with(|| {
+                let art = audio_core::metadata::folder_cover_path(path);
+                let stamp = art.as_ref().and_then(|p| {
+                    p.metadata()
+                        .ok()
+                        .map(|m| (p.clone(), m.len(), m.modified().ok()))
+                });
+                (stamp, art, std::sync::OnceLock::new())
+            });
             let stamp = format!(
                 "{}:{:?}:{:?}:{}",
                 meta.len(),
                 meta.modified().ok(),
-                folder.metadata().and_then(|m| m.modified()).ok(),
+                art_stamp,
                 serde_json::to_string(&parts)?
             );
             let old = self
@@ -193,7 +207,10 @@ impl Library {
                 continue;
             }
             let Ok(hash) = digest(path) else { continue };
-            let tracks = inspect(path, parts);
+            let folder_cover = art_hash
+                .get_or_init(|| art_path.as_ref().and_then(|p| digest(p).ok()))
+                .clone();
+            let tracks = inspect(path, parts, folder_cover);
             let tx = self.db.unchecked_transaction()?;
             if old.is_none() {
                 let other = tx

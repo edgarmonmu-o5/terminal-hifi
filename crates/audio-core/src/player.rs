@@ -684,11 +684,10 @@ fn decode_thread_main(
                     // Discard only obsolete future samples at their audible boundary.
                     if let Some(next) = state.tracks.get(1) {
                         let boundary = next.start;
-                        let old = shared.discard_frames.load(Ordering::Acquire);
                         shared.discard_at.store(boundary, Ordering::Relaxed);
                         shared
                             .discard_frames
-                            .store(old + written.saturating_sub(boundary), Ordering::Release);
+                            .fetch_add(written.saturating_sub(boundary), Ordering::Release);
                         written = boundary;
                         state.tracks.truncate(1);
                         decoder = Box::new(crate::segment::Finished(cur_fmt, cur_codec.clone()));

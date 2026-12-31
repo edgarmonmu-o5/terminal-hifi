@@ -89,7 +89,10 @@ fn catalog_moves_collections_and_playlist_roundtrip() {
     let next = root.join("nuevo.wav");
     fs::rename(p, &next).unwrap();
     db.scan(&roots).unwrap();
-    assert_eq!(db.track(t.id).unwrap().source.path, next.canonicalize().unwrap());
+    assert_eq!(
+        db.track(t.id).unwrap().source.path,
+        next.canonicalize().unwrap()
+    );
     for ext in ["m3u", "m3u8"] {
         let list = d.0.join(format!("list.{ext}"));
         db.export(id, &list).unwrap();
@@ -119,4 +122,25 @@ fn timestamps() {
     assert_eq!(l.active_line(1400), Some("Hola"));
     assert_eq!(l.active_line(2900), Some("Dos"));
     assert_eq!(l.active_line(4900), Some("Hola"));
+}
+
+#[test]
+fn adding_sibling_keeps_cache_and_cover_changes_are_detected() {
+    let d = Dir::new();
+    let roots = std::slice::from_ref(&d.0);
+    let db = Library::open(Path::new(":memory:")).unwrap();
+    wav(&d.0.join("first.wav"));
+    assert_eq!(db.scan(roots).unwrap(), 1);
+    wav(&d.0.join("second.wav"));
+    assert_eq!(db.scan(roots).unwrap(), 1);
+    let cover = d.0.join("cover.jpg");
+    fs::write(&cover, [0; 64]).unwrap();
+    assert_eq!(db.scan(roots).unwrap(), 2);
+    let before = db.search("first", 1, 0).unwrap()[0].cover.clone().unwrap();
+    fs::write(&cover, [0; 128]).unwrap();
+    assert_eq!(db.scan(roots).unwrap(), 2);
+    assert_ne!(
+        before,
+        db.search("first", 1, 0).unwrap()[0].cover.clone().unwrap()
+    );
 }
