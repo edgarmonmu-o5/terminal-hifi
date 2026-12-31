@@ -368,9 +368,6 @@ impl App {
         self.start_track(0);
     }
     pub fn command(&mut self, command: &str) -> Result<String> {
-        if command.trim() == "stop" {
-            self.count_audio(true);
-        }
         let mut args = command.split_whitespace();
         let op = args.next().unwrap_or("help");
         let rest = command.trim_start().get(op.len()..).unwrap_or("").trim();
@@ -597,7 +594,15 @@ impl App {
             "import" => {
                 let p = PathBuf::from(rest);
                 let n = p.file_stem().ok_or("Ruta inválida")?.to_string_lossy();
-                return Ok(format!("Lista #{}", db.import(&p, &n)?));
+                let existing: std::collections::HashSet<_> =
+                    db.lists()?.into_iter().map(|(_, name)| name).collect();
+                let mut name = n.trim().to_owned();
+                let mut copy = 2;
+                while existing.contains(&name) {
+                    name = format!("{} ({copy})", n.trim());
+                    copy += 1;
+                }
+                return Ok(format!("Lista #{} · {name}", db.import(&p, &name)?));
             }
             "export" => {
                 let k = id(&mut args)?;

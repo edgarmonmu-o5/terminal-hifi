@@ -1065,6 +1065,24 @@ mod tests {
     }
 
     #[test]
+    fn stop_after_eq_counts_rendered_audio_once() {
+        let path = write_test_wav(48000, 48000);
+        let (mut app, sink) = session(vec![path.clone()], true);
+        app.state.db =
+            Some(music_library::Library::open(std::path::Path::new(":memory:")).unwrap());
+        read(&sink, 480);
+        app.set_band(4, 2.5);
+        read(&sink, 960);
+        app.command("stop").unwrap();
+        app.command("stop").unwrap();
+        let stats = app.state.db.take().unwrap().summary().unwrap();
+        assert_eq!(stats.total_ms, 30);
+        assert!(stats.days.iter().all(|day| day.tracks == 1));
+        app.shutdown();
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
     fn equalizer_changes_pcm_and_bit_perfect_bypasses_it_after_reopen() {
         let path = write_test_wav(48000, 48000);
         let (mut a, sink) = session(vec![path.clone()], true);
@@ -1289,6 +1307,15 @@ mod tests {
         assert_eq!(a.library.tracks.len(), 1);
         a.command("new Vivo").unwrap();
         a.command("add 1 1").unwrap();
+        let playlist = root.join("Vivo.m3u8");
+        a.command(&format!("export 1 {}", playlist.display()))
+            .unwrap();
+        a.command(&format!("import {}", playlist.display()))
+            .unwrap();
+        assert_eq!(
+            a.state.db.as_ref().unwrap().lists().unwrap()[1].1,
+            "Vivo (2)"
+        );
         a.command("assign 1 Favoritas").unwrap();
         a.command("repeat all").unwrap();
         a.command("preset-save Referencia").unwrap();

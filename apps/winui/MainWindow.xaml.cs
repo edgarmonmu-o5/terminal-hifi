@@ -42,15 +42,19 @@ public sealed partial class MainWindow : Window
     {
         Title="Terminal Hi-Fi";
         LoadLayout();
+        App.Trace("Diseño");
         // Activate Win2D through its C# projection in unpackaged builds.
         Wash=new CanvasControl();Mini=new CanvasControl();
         Wash.Draw+=DrawWash;Mini.Draw+=DrawMeters;
         BackdropHost.Children.Add(Wash);MeterHost.Children.Add(Mini);
+        App.Trace("Win2D");
         hwnd=WindowNative.GetWindowHandle(this);
         AppWindow.Resize(new SizeInt32(1240,820));
         Core.Start(hwnd);
+        App.Trace("Motor Rust");
         config=Core.Get("config");state=Core.Get("state");
         ApplyTheme();
+        App.Trace("Tema");
         Root.ActualThemeChanged+=(_,_)=>Surface();
         for(int i=0;i<pages.Length;i++)
         {
@@ -82,6 +86,7 @@ public sealed partial class MainWindow : Window
         Root.Loaded+=(_,_)=>{
             var args=Environment.GetCommandLineArgs().Skip(1).Where(p=>File.Exists(p)||Directory.Exists(p)).ToArray();
             if(args.Length>0)Run(new{op="open",paths=args});
+            App.Trace("Inicio");
             Go("Inicio");timer.Start();
             if(testing)Smoke();
         };
@@ -102,7 +107,7 @@ public sealed partial class MainWindow : Window
                 (await Core.Query(new{op="collections"})).GetArrayLength()!=1)
                 throw new InvalidOperationException("Error de organización");
             foreach(var name in pages.Concat(new[]{"Configuración","Ayuda","Reproducción","Paleta"})){
-                Go(name);await openingPage;await Task.Delay(220);
+                App.Trace(name);Go(name);await openingPage;await Task.Delay(220);
                 if(!Core.Poll(frame))throw new InvalidOperationException("Telemetría");
             }
             File.WriteAllText(Path.Combine(home,"smoke.ok"),"ABI 1");

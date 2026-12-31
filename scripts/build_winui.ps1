@@ -30,16 +30,21 @@ if($Smoke){
     $previousHome=$env:THFI_HOME
     $previousTest=$env:THFI_WINUI_TEST
     try {
-    $env:THFI_WINUI_TEST="1"
-    $env:THFI_HOME=Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
-    Get-ChildItem $out -Filter "*Canvas*.dll" | Select-Object Name,Length
-    $p=Start-Process "$out/TerminalHiFi.exe" -ArgumentList '--smoke-test' -WorkingDirectory $out -PassThru
-    if(!$p.WaitForExit(60000)){$p.Kill();throw "La ventana de prueba no respondió"}
-    if($p.ExitCode -ne 0 -or !(Test-Path "$env:THFI_HOME/smoke.ok")){
-        Get-Content "$env:TEMP/terminal-hifi-startup.log" -ErrorAction SilentlyContinue
-        throw "Error al abrir WinUI ($($p.ExitCode))"
-    }
+        $env:THFI_WINUI_TEST="1"
+        $env:THFI_HOME=Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
+        New-Item -ItemType Directory -Path $env:THFI_HOME | Out-Null
+        $start=Get-Date
+        $p=Start-Process "$out/TerminalHiFi.exe" -ArgumentList '--smoke-test' -WorkingDirectory $out -PassThru
+        if(!$p.WaitForExit(60000)){$p.Kill();throw "La ventana de prueba no respondió"}
+        if($p.ExitCode -ne 0 -or !(Test-Path "$env:THFI_HOME/smoke.ok")){
+            Get-ChildItem $out -Include "*.pri","*.xbf","*Canvas*.dll" -Recurse |
+                Select-Object -First 20 -ExpandProperty FullName | Write-Host
+            Get-WinEvent -FilterHashtable @{LogName="Application";StartTime=$start;Level=2} -ErrorAction SilentlyContinue |
+                Where-Object Message -Match "TerminalHiFi" | Select-Object -First 2 -ExpandProperty Message | Write-Host
+            throw "Error al abrir WinUI ($($p.ExitCode))"
+        }
     } finally {
+        Get-Content "$env:THFI_HOME/terminal-hifi-startup.log" -ErrorAction SilentlyContinue | Write-Host
         $env:THFI_HOME=$previousHome
         $env:THFI_WINUI_TEST=$previousTest
     }
