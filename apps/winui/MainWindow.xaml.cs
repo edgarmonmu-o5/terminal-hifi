@@ -25,7 +25,11 @@ public sealed partial class MainWindow : Window
     int generation,cycle;
     bool sync,dragging,closing,navSync,scan,changingText;
     double lastSeek,until;
+    readonly CanvasControl Mini,Wash;
     CanvasControl? spectrum;
+    Task openingPage=Task.CompletedTask;
+    readonly bool testing=Environment.GetCommandLineArgs().Contains("--smoke-test") &&
+        Environment.GetEnvironmentVariable("THFI_WINUI_TEST")=="1";
     Vector3 tint=new(37,160,146),target=new(37,160,146);
     bool dark=>Root.ActualTheme==ElementTheme.Dark;
     static Color Ink(byte a,byte r,byte g,byte b)=>Color.FromArgb(a,r,g,b);
@@ -37,6 +41,10 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        // Activate Win2D through its C# projection in unpackaged builds.
+        Wash=new CanvasControl();Mini=new CanvasControl();
+        Wash.Draw+=DrawWash;Mini.Draw+=DrawMeters;
+        BackdropHost.Children.Add(Wash);MeterHost.Children.Add(Mini);
         hwnd=WindowNative.GetWindowHandle(this);
         AppWindow.Resize(new SizeInt32(1240,820));
         Core.Start(hwnd);
@@ -54,6 +62,8 @@ public sealed partial class MainWindow : Window
         Back.Click+=(_,_)=>Go(previous);Search.TextChanged+=(_,_)=>{if(!changingText)SearchChanged();};
         Search.KeyDown+=(_,e)=>{if(e.Key==Windows.System.VirtualKey.Enter){SubmitSearch();e.Handled=true;}};
         Root.AddHandler(UIElement.KeyDownEvent,new KeyEventHandler(Key),true);
+        try { Root.AllowDrop=true; }
+        catch(System.Runtime.InteropServices.COMException) { Warn("Arrastrar archivos no está disponible en esta sesión."); }
         Root.DragOver+=(_,e)=>{if(e.DataView.Contains(StandardDataFormats.StorageItems))e.AcceptedOperation=DataPackageOperation.Copy;};
         Root.Drop+=async (_,e)=>{if(!e.DataView.Contains(StandardDataFormats.StorageItems))return;try{var paths=(await e.DataView.GetStorageItemsAsync()).Select(i=>i.Path).ToArray();Run(new{op="open",paths});}catch(Exception ex){Warn(ex.Message);}};
         Prev.Click+=(_,_)=>Cmd("prev");Next.Click+=(_,_)=>Cmd("next");Play.Click+=(_,_)=>Run(new{op="toggle"});
@@ -72,7 +82,7 @@ public sealed partial class MainWindow : Window
             var args=Environment.GetCommandLineArgs().Skip(1).Where(p=>File.Exists(p)||Directory.Exists(p)).ToArray();
             if(args.Length>0)Run(new{op="open",paths=args});
             Go("Inicio");timer.Start();
-            if(Environment.GetCommandLineArgs().Contains("--smoke-test"))Smoke();
+            if(testing)Smoke();
         };
         timer.Tick+=(_,_)=>Tick();
         Closed+=(_,_)=>{closing=true;generation++;timer.Stop();Mini.RemoveFromVisualTree();Wash.RemoveFromVisualTree();spectrum?.RemoveFromVisualTree();Native.thfi_close();};
@@ -80,11 +90,20 @@ public sealed partial class MainWindow : Window
     async void Smoke()
     {
         try{
+            var home=Environment.GetEnvironmentVariable("THFI_HOME")!;
+            var music=Directory.CreateDirectory(Path.Combine(home,"Música")).FullName;
+            Core.Cmd("root "+music);
+            Core.Cmd("mkdir "+Path.Combine(music,"Prueba 01"));
+            Core.Cmd("new Prueba");
+            Core.Cmd("new-collection Colección");
+            if(!Directory.Exists(Path.Combine(music,"Prueba 01"))||
+                (await Core.Query(new{op="lists"})).GetArrayLength()!=1||
+                (await Core.Query(new{op="collections"})).GetArrayLength()!=1)
+                throw new InvalidOperationException("Error de organización");
             foreach(var name in pages.Concat(new[]{"Configuración","Ayuda","Reproducción","Paleta"})){
-                Go(name);await Task.Delay(220);
+                Go(name);await openingPage;await Task.Delay(220);
                 if(!Core.Poll(frame))throw new InvalidOperationException("Telemetría");
             }
-            var home=Environment.GetEnvironmentVariable("THFI_HOME")!;
             File.WriteAllText(Path.Combine(home,"smoke.ok"),"ABI 1");
         }catch(Exception e){App.Log(e);}
         Close();

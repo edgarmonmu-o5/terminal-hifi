@@ -111,7 +111,7 @@ public sealed partial class MainWindow
     {
         if(dialog)return;
         var focused=FocusManager.GetFocusedElement(Root.XamlRoot);
-        if(focused==Search&&e.Key==VirtualKey.Escape){
+        if(ReferenceEquals(focused,Search)&&e.Key==VirtualKey.Escape){
             if(page=="Paleta")Go(previous);
             else{Search.Text="";Palette.Focus(FocusState.Programmatic);}
             e.Handled=true;return;

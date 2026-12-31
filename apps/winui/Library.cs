@@ -110,9 +110,9 @@ public sealed partial class MainWindow
         Back.Visibility=page=="Inicio"?Visibility.Collapsed:Visibility.Visible;
         Sidebar(page!="Reproducción"&&Root.ActualWidth>=940);
         Heading.Text=page;Tools.Children.Clear();list=null;lyricsKey="";lyricsList=null;
-        spectrum?.RemoveFromVisualTree();spectrum=null;View.Children.Clear();openPage(generation);
+        spectrum?.RemoveFromVisualTree();spectrum=null;View.Children.Clear();openingPage=OpenPage(generation);
     }
-    async void openPage(int rev)
+    async Task OpenPage(int rev)
     {
         try{
             config=Core.Get("config");
@@ -133,7 +133,7 @@ public sealed partial class MainWindow
                 Rows(genres.EnumerateArray().Select(x=>new MusicRow{Name=x.ToString(),Glyph="\uE8EC",Open=()=>{genre=x.ToString();Go("Género");}}),true);break;
              default:await Catalog(rev,"");break;
             }
-        }catch(Exception ex){Warn(ex.Message);}
+        }catch(Exception ex){if(testing)throw new InvalidOperationException(page,ex);Warn(ex.Message);}
     }
     void Menu()
     {

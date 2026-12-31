@@ -1,11 +1,19 @@
-# Terminal Hi-Fi 0.16.0 · Versión de prueba
+# Terminal Hi-Fi 0.17.0 · Versión de prueba
 
 ## Cómo empezar en Windows
 
-1. Extrae el ZIP. Abre **terminal-hifi-gui.exe** para usar la ventana o **terminal-hifi.exe** para usar la terminal.
-2. Pulsa **F2**, escribe `:root D:\Música` con la ruta de tu carpeta y presiona Enter. Puedes registrar más carpetas del mismo modo. El análisis continúa en segundo plano. No mueve tus archivos.
-3. Escribe parte del título, artista, álbum, carpeta o colección. Por ejemplo, «cancion» encuentra «Canción». Elige con las flechas y pulsa Enter. También puedes buscar año, formato, frecuencia o profundidad. Género queda pendiente.
+1. Extrae el ZIP completo y conserva juntas las DLL. Abre **TerminalHiFi.exe** para usar la ventana o **terminal-hifi.exe** para usar la terminal.
+2. En Inicio elige **+ Carpeta de música**. También puedes pulsar **F2**, escribir `:root D:\Música` con la ruta de tu carpeta y presionar Enter. Puedes registrar más carpetas del mismo modo. El análisis continúa en segundo plano. No mueve tus archivos.
+3. Escribe parte del título, artista, álbum, género, carpeta o colección. Por ejemplo, «cancion» encuentra «Canción». Elige con las flechas y pulsa Enter. También puedes buscar año, formato, frecuencia o profundidad. Tras actualizar, deja terminar el primer escaneo para que aparezcan los géneros.
 4. En F2 escribe `:help` para abrir el menú. Usa Esc para volver. Un resultado con **#12** identifica la pista 12 y **A3** identifica su álbum 3. Los números de abajo son ejemplos. Sustitúyelos por los de tu biblioteca.
+
+## La ventana WinUI 3
+
+- **Inicio** muestra días activos, racha, tiempo por día, artistas y álbumes más escuchados. El registro empieza con esta versión y se guarda localmente. Se cuentan los cuadros reproducidos, se excluyen pausas y saltos y se divide el tiempo al cruzar la medianoche.
+- **Carpetas → una raíz → + Carpeta** crea un directorio real. **Colecciones → + Colección** crea una agrupación lógica. En Canciones, selecciona una pista y usa **+ Colección** para asociar el álbum completo.
+- Crea una lista en **Playlists → + Playlist**. En Canciones puedes añadir una pista o su álbum. Abre la lista para editar su orden. La cola permite arrastrar las filas.
+- Haz clic en la portada o pulsa **F12** para ampliar la vista. **F11** alterna la pantalla completa. Win2D dibuja el espectro de izquierda a derecha, de graves a agudos. La vista de la terminal conserva su diseño.
+- Abre **Configuración → Ayuda** para ver los atajos y el uso de los paneles.
 
 ## Biblioteca, listas y cola
 
@@ -13,6 +21,8 @@
 | --- | --- |
 | Ver carpetas y actualizar | `:folders`, `:roots`, `:scan`. Usa `:unroot 2` para retirar la segunda raíz del catálogo sin borrar música |
 | Ver otros resultados | `:page 2 texto` muestra la segunda página de hasta 500 resultados. `:search texto` deja la consulta disponible para `:play-results` |
+| Crear carpeta y colección | `:mkdir D:\Música\Conciertos` dentro de una raíz registrada y `:new-collection Directos` para agrupar sin mover archivos |
+| Buscar por género | `:genres`, `:genre Jazz` o escribe el género junto a otros términos |
 | Agrupar un álbum | `:album 3`, `:assign 3 Favoritos`, `:collections`, `:collection 1`, `:unassign 3 Favoritos` |
 | Crear o editar una lista | `:new Viaje`, `:lists`, `:rename 1 Carretera`, `:show 1`, `:delete 1` |
 | Agregar pista o álbum | `:add 1 12`, `:add-album 1 3` |
@@ -45,7 +55,9 @@ El importador lee perfiles paramétricos AutoEq y Equalizer APO con Preamp y Fil
 
 - Opus, WavPack PCM y DFF con DST requieren ffmpeg y ffprobe en PATH. Para WavPack DSD instala también wvunpack. Estos programas no vienen en el ZIP. DST y WavPack DSD se convierten a PCM. Para DSF y DFF sin compresión sigue disponible DoP con un DAC compatible.
 - En Linux usa `terminal-hifi --device hw:0,0` para la salida directa. Para compartir el dispositivo usa `--dsp --device pipewire` o `--dsp --device pulse` con el complemento ALSA instalado. Estas salidas se marcan como compartidas y sin Bit-Perfect. Para DSD compartido añade `--dsd-pcm`.
-- La opción de compilación audio-core/asio prepara el formato de los búferes DSD. Todavía falta conectar un controlador ASIO de Windows. El ejecutable utiliza WASAPI.
+- Para ASIO, instala el controlador x64 del fabricante del DAC. Elige **Audio y DSP → ASIO · nombre del controlador**. Desde la terminal consulta `--list-devices` y usa `--device "asio:Nombre"` con el ID exacto.
+- Prueba primero un PCM y después un DSF o DFF sin compresión en modo Bit-Perfect. Pulsa el indicador de la barra y comprueba la ruta y la frecuencia en el DAC. La salida ASIO admite PCM entero de 16, 24, 24 en 32 y 32 bits en orden little-endian y DSD nativo en bytes LSB o MSB. Se rechaza una negociación incompatible. Para usar DoP selecciona WASAPI. Los efectos DSP requieren conversión a PCM.
+- El controlador físico debe confirmar la frecuencia y el formato. Comprueba también pausa, búsqueda, cambio de pista y desconexión. Todavía falta validar este recorrido en hardware.
 
 ## Sesión y privacidad
 

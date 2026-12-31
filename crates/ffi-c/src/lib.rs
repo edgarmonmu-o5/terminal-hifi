@@ -121,6 +121,20 @@ mod tests {
         };
         assert!(req(json!({"op":"command","text":"new Canciones"}), 0)["error"].is_null());
         assert_eq!(req(json!({"op":"lists"}), 1)["value"][0][1], "Canciones");
+        let root = std::path::PathBuf::from(std::env::var_os("THFI_HOME").unwrap()).join("Música");
+        std::fs::create_dir_all(&root).unwrap();
+        let command = |name: &str, path: &std::path::Path| {
+            req(
+                json!({"op":"command","text":format!("{name} {}",path.display())}),
+                0,
+            )
+        };
+        assert!(command("root", &root)["error"].is_null());
+        let album = root.join("Año 2026");
+        assert!(command("mkdir", &album)["error"].is_null());
+        assert!(album.is_dir());
+        assert!(command("mkdir", &root.parent().unwrap().join("Outside"))["error"].is_string());
+        assert_eq!(req(json!({"op":"stats"}), 1)["value"]["active_days"], 0);
         assert!(req(json!({"op":"bad"}), 0)["error"].is_string());
         let mut f = [0.; 76];
         assert_eq!(unsafe { thfi_poll(f.as_mut_ptr(), 76) }, 0);

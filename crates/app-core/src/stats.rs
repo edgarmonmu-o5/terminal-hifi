@@ -18,7 +18,16 @@ impl App {
         let Some(db) = self.state.db.as_ref() else {
             return;
         };
-        let Some(p) = &self.playback else { return };
+        let Some(p) = &self.playback else {
+            if finalize {
+                if let Err(e) = self.listening.flush(db) {
+                    self.status_message = e.to_string();
+                } else {
+                    self.listening = Listening::default();
+                }
+            }
+            return;
+        };
         let frames = p.rendered_frames();
         let rate = u64::from(p.negotiated().sample_rate).max(1);
         let s = &mut self.listening;
@@ -61,6 +70,12 @@ impl App {
     }
 }
 impl Listening {
+    // Reopening the same source for a DAC or DSP change restarts the
+    // render counter, but the listener has not started a second play.
+    pub(crate) fn restart_counter(&mut self) {
+        self.last = 0;
+        self.remainder = 0;
+    }
     fn credit(&mut self, n: u64, rate: u64, end: i64) {
         if n == 0 {
             return;

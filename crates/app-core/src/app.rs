@@ -246,6 +246,9 @@ impl App {
     /// Inicia la reproducción de la pista en `index`.
     pub fn start_track(&mut self, index: usize) {
         self.count_audio(true);
+        self.play_current(index);
+    }
+    fn play_current(&mut self, index: usize) {
         if let Some(pb) = self.playback.take() {
             let _ = pb.stop();
         }
@@ -290,7 +293,11 @@ impl App {
                 let neg = pb.negotiated();
                 self.status_message = format!(
                     "{} · {} Hz · {:?} · buffer {} frames",
-                    self.player.backend_name(),
+                    if neg.device_name.starts_with("ASIO · ") {
+                        &neg.device_name
+                    } else {
+                        self.player.backend_name()
+                    },
                     neg.sample_rate,
                     neg.container,
                     neg.buffer_frames
@@ -514,7 +521,12 @@ impl App {
                 pb.position_secs()
             };
             self.opts.start_paused = pb.is_paused();
-            self.start_track(self.current_idx);
+            self.count_audio(false);
+            self.listening.restart_counter();
+            self.play_current(self.current_idx);
+            if self.playback.is_none() {
+                self.count_audio(true);
+            }
         }
     }
 

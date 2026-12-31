@@ -1,4 +1,4 @@
-# Terminal Hi-Fi 0.16.0 · Versión de prueba
+# Terminal Hi-Fi 0.17.0 · Versión de prueba
 
 Reproductor de archivos locales con un motor compartido en Rust y C++17. Puedes usar la terminal en Windows y Linux o abrir la ventana de escritorio en Windows.
 
@@ -8,7 +8,9 @@ Reproductor de archivos locales con un motor compartido en Rust y C++17. Puedes 
 
 Pulsa **F2** y escribe `:root D:\Música` o `:root /home/usuario/Música`. Presiona Enter. Escribe para buscar sin distinguir acentos. Abre el menú con `:help` y navega con las flechas. Al salir se conserva la cola y al volver se abre en pausa.
 
-El crate **music-library** reúne catálogo SQLite con FTS5, colecciones, playlists, CUE y letras. **player-tui** comparte configuración, cola y controles locales entre pantalla de terminal y ventana Win32. **audio-core** mantiene el procesamiento en el hilo decodificador y los búferes de salida sin reservas de memoria durante el renderizado. El adaptador ASIO es preparatorio.
+**music-library** conserva el catálogo SQLite con FTS5, géneros, colecciones, playlists, CUE, letras y estadísticas locales. **app-core** gestiona la sesión, la cola y los controles para la terminal y el escritorio. **ffi-c** genera la DLL y sus enlaces C# con csbindgen. El panel WinUI 3 usa Win2D para mostrar las 64 bandas de graves a agudos y los medidores estéreo. El render de **audio-core** sigue separado del catálogo y de la interfaz.
+
+Para comenzar, agrega una raíz en **Inicio**. Abre **Carpetas**, entra a una raíz y elige **+ Carpeta** para crear una carpeta real. **Colecciones** agrupa álbumes sin mover archivos. En **Géneros** puedes seleccionar una categoría o escribirla en el buscador. La guía de atajos está en **Configuración → Ayuda**.
 
 ### Verificación
 
@@ -39,20 +41,20 @@ Necesitas Rust 1.94 o posterior y un compilador de C++17. En Windows instala las
 
 ### Windows
 
-Desde la raíz del repositorio, en PowerShell, ejecuta el comando correspondiente.
+Para compilar la ventana instala también el SDK de .NET 8, el SDK de Windows, Python 3.11 o posterior y PowerShell 7. Desde la raíz del proyecto ejecuta
 
 ```powershell
-# Abrir la ventana nativa
-cargo run --release --locked -p player-tui --bin terminal-hifi-gui
-
-# Abrir la terminal clásica
-cargo run --release --locked -p player-tui --bin terminal-hifi
-
-# Generar ambos ejecutables en target/release
-cargo build --release --locked -p player-tui --bins
+pwsh -File scripts/build_winui.ps1 -Smoke
+.\dist\TerminalHiFi\TerminalHiFi.exe
 ```
 
-En la ventana, selecciona **Abrir música** o arrastra archivos y carpetas. **Encolar** añade más canciones. Haz clic en una pista para reproducirla, en la barra de tiempo para desplazarte o en el botón de modo para cambiar entre Bit-Perfect y DSP. La rueda del ratón desplaza la cola. Los atajos incluyen espacio, flechas izquierda y derecha, M, N, P, B, R y A.
+El script compila el motor y la terminal, genera los enlaces C# y publica una carpeta autónoma x64. La opción `-Smoke` abre las vistas con datos aislados. Conserva toda la carpeta. El ejecutable de terminal es `terminal-hifi.exe`. Si prefieres compilar solo la terminal con ASIO usa
+
+```powershell
+cargo run --release --locked -p player-tui --features audio-core/asio --bin terminal-hifi
+```
+
+En **Audio y DSP** elige WASAPI exclusivo o un controlador ASIO x64 instalado. Para probar DSD nativo con un DAC compatible, consulta [la guía de comprobación](RELEASE.md#sonido). La ventana anterior se conserva en el código como respaldo y se puede compilar con `cargo build --release -p player-tui --bin terminal-hifi-gui`.
 
 El modo Bit-Perfect delega el volumen al equipo cuando el controlador lo admite. Si aparece bloqueado, elige **DSP 64** para ajustar el volumen digital. El silencio funciona en ambos modos. El volumen digital y el silencio se conservan durante la sesión. Al volver a Bit-Perfect se retira la atenuación digital.
 
@@ -153,6 +155,7 @@ El bucle WASAPI de salida (`thfi-render`) está diseñado con estas reglas.
 
 | Versión | Fecha | Enfoque principal |
 | --- | --- | --- |
+| **`v0.17.0`** | 2026-12-31 | WinUI 3, biblioteca por género, estadísticas locales, app-core, DLL y salida ASIO x64 |
 | **`v0.16.0`** | 2026-12-31 | Biblioteca, CUE y letras, sesión, EQ paramétrico, FIR, códecs externos, IPC y controles multimedia |
 | **`v0.9.0`** | 2026-12-31 | Ecualizador de 15 bandas en Windows y terminal, limitador y publicación de ejecutables |
 | **`v0.8.0`** | 2026-12-31 | Ventana nativa de Windows, ALSA en Linux, silencio DoP, continuidad de la cola y fin del remuestreo |

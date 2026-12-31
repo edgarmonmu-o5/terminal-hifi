@@ -227,6 +227,7 @@ impl App {
                 for (label, action) in [
                     ("Carpetas de música · :root ruta", "folders"),
                     ("Colecciones · :assign álbum nombre", "collections"),
+                    ("Géneros · :genre nombre", "genres"),
                     ("Playlists · :new nombre", "lists"),
                     ("Cola · :play-next pista", "queue"),
                     ("Historial", "history"),
@@ -235,6 +236,11 @@ impl App {
                     ("Actualizar biblioteca", "scan"),
                 ] {
                     choices.push((label.to_string(), action.to_string()));
+                }
+            }
+            "genres" => {
+                for genre in db.genres()? {
+                    choices.push((genre.clone(), format!("genre {genre}")));
                 }
             }
             "lists" | "collections" => {
@@ -686,6 +692,7 @@ impl App {
             "next" => self.next_track(),
             "prev" => self.prev_track(),
             "stop" => {
+                self.count_audio(true);
                 if let Some(p) = self.playback.take() {
                     p.stop()?;
                 }

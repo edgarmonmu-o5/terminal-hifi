@@ -178,16 +178,40 @@ impl Library {
         )?;
         Ok(self.db.last_insert_rowid())
     }
-    pub fn genres(&self) -> Result<Vec<String>> {
-        let mut stmt=self.db.prepare("SELECT DISTINCT json_extract(data,'$.genre') AS genre FROM tracks WHERE active AND genre<>'' ORDER BY genre COLLATE NOCASE")?;
+    // Normalize only the distinct labels. Do not deserialize the whole
+    // catalog to build the menu or to match accented spelling variants.
+    fn genre_labels(&self) -> Result<Vec<String>> {
+        let mut stmt = self.db.prepare(
+            "SELECT DISTINCT json_extract(data,'$.genre') AS genre
+             FROM tracks WHERE active AND trim(genre)<>'' ORDER BY genre",
+        )?;
         Ok(stmt
             .query_map([], |row| row.get(0))?
             .collect::<rusqlite::Result<_>>()?)
     }
+    pub fn genres(&self) -> Result<Vec<String>> {
+        let mut names = std::collections::BTreeMap::new();
+        for name in self.genre_labels()? {
+            names
+                .entry(key(name.trim()))
+                .or_insert_with(|| name.trim().to_owned());
+        }
+        Ok(names.into_values().collect())
+    }
     pub fn in_genre(&self, genre: &str) -> Result<Vec<Track>> {
-        let mut st=self.db.prepare("SELECT t.id,t.album,t.data,f.available FROM tracks t JOIN files f ON t.file=f.id WHERE t.active AND json_extract(t.data,'$.genre')=? COLLATE NOCASE ORDER BY t.album,t.disc,t.number")?;
+        let target = key(genre.trim());
+        let labels: Vec<_> = self
+            .genre_labels()?
+            .into_iter()
+            .filter(|name| key(name.trim()) == target)
+            .collect();
+        let mut st = self.db.prepare(
+            "SELECT t.id,t.album,t.data,f.available FROM tracks t JOIN files f ON t.file=f.id
+             WHERE t.active AND json_extract(t.data,'$.genre') IN (SELECT value FROM json_each(?))
+             ORDER BY t.album,t.disc,t.number",
+        )?;
         Ok(st
-            .query_map([genre], row)?
+            .query_map([serde_json::to_string(&labels)?], row)?
             .collect::<rusqlite::Result<_>>()?)
     }
 }
