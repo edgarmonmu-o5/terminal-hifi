@@ -1,9 +1,6 @@
 //! Binario principal **Terminal Hi-Fi** (`terminal-hifi`):
 //! reproductor de audio Hi-Fi en terminal con `ratatui` + `crossterm` sobre `audio-core`.
 
-mod app;
-mod browser;
-mod cover;
 mod ui;
 
 use std::env;
@@ -17,7 +14,7 @@ use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use crossterm::execute;
 use crossterm::terminal::SetTitle;
 
-use crate::app::App;
+use player_tui::app::App;
 
 fn main() -> ExitCode {
     match run() {
@@ -56,9 +53,9 @@ fn run() -> Result<(), String> {
                 };
             }
             "--replaygain" => {
-                let val = args
-                    .next()
-                    .ok_or_else(|| "falta el modo para --replaygain (off|track|album)".to_string())?;
+                let val = args.next().ok_or_else(|| {
+                    "falta el modo para --replaygain (off|track|album)".to_string()
+                })?;
                 opts.replay_gain_mode = match val.to_ascii_lowercase().as_str() {
                     "off" => ReplayGainMode::Off,
                     "track" => ReplayGainMode::Track,
@@ -225,7 +222,7 @@ fn print_help() {
            -h, --help                   Muestra esta ayuda\n\n\
          Atajos durante la reproducción:\n  \
            [Espacio] Pausa/Reanudar | [o/Tab] Abrir Explorador | [↑/↓ + Enter] Navegar/Reproducir Cola\n  \
-           [←/→] -5s/+5s | [n/p] Sig/Ant | [+/-] Volumen | [m] Mute (DSP) | [b] Bit-Perfect/DSP\n  \
+           [←/→] -5s/+5s | [n/p] Sig/Ant | [+/-] Volumen | [m] Silenciar (PCM o DoP) | [b] Bit-Perfect/DSP\n  \
            [r] ReplayGain | [t] Events/Polling | [a] Analizar ReplayGain EBU R128 | [q/Esc] Salir"
     );
 }

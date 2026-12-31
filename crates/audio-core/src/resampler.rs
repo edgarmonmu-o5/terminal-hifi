@@ -40,6 +40,13 @@ impl ResamplerEngine {
         }
     }
 
+    fn delay(&self) -> usize {
+        match self {
+            Self::Fft(r) => r.output_delay(),
+            Self::Async(r) => r.output_delay(),
+        }
+    }
+
     fn reset(&mut self) {
         match self {
             Self::Fft(r) => r.reset(),
@@ -68,6 +75,9 @@ pub struct AudioResampler {
     resampler: ResamplerEngine,
     pending_in: Vec<f64>,
     scratch_out: Vec<f64>,
+    input_frames: u64,
+    output_frames: u64,
+    skip: usize,
 }
 
 impl AudioResampler {
@@ -119,6 +129,9 @@ impl AudioResampler {
             channels,
             input_rate,
             output_rate,
+            input_frames: 0,
+            output_frames: 0,
+            skip: resampler.delay(),
             resampler,
             pending_in: Vec::with_capacity(RESAMPLER_CHUNK_FRAMES * channels * 2),
             scratch_out: vec![0.0_f64; max_out_frames * channels],
@@ -139,94 +152,80 @@ impl AudioResampler {
     pub fn reset(&mut self) {
         self.pending_in.clear();
         self.resampler.reset();
+        self.skip = self.resampler.delay();
+        self.input_frames = 0;
+        self.output_frames = 0;
     }
 
     /// Alimenta muestras canónicas `i32` intercaladas y añade la salida remuestreada en `f64` a `out`.
     pub fn process_i32_to_f64(&mut self, input_i32: &[i32], out: &mut Vec<f64>) -> Result<()> {
-        self.pending_in.reserve(input_i32.len());
+        if !input_i32.len().is_multiple_of(self.channels) {
+            return Err(AudioError::Decode("bloque con un frame incompleto".into()));
+        }
+        self.input_frames += (input_i32.len() / self.channels) as u64;
         self.pending_in
             .extend(input_i32.iter().map(|&s| f64::from(s) * INV_I32_FULL_SCALE));
-
-        let max_out_frames = self.resampler.output_frames_max();
-        let mut offset = 0usize;
-
-        loop {
-            let chunk_frames = self.resampler.input_frames_next();
-            let chunk_samples = chunk_frames * self.channels;
-            if self.pending_in.len().saturating_sub(offset) < chunk_samples {
-                break;
-            }
-
-            let in_adapter = InterleavedSlice::new(
-                &self.pending_in[offset..offset + chunk_samples],
-                self.channels,
-                chunk_frames,
-            )
-            .map_err(|e| AudioError::Decode(format!("rubato in_adapter: {e}")))?;
-            let mut out_adapter =
-                InterleavedSlice::new_mut(&mut self.scratch_out, self.channels, max_out_frames)
-                    .map_err(|e| AudioError::Decode(format!("rubato out_adapter: {e}")))?;
-
-            let (consumed, produced) = self
-                .resampler
-                .process_into_buffer(&in_adapter, &mut out_adapter, None)
-                .map_err(|e| AudioError::Decode(format!("rubato process: {e}")))?;
-
-            out.extend_from_slice(&self.scratch_out[..produced * self.channels]);
-            offset += consumed * self.channels;
-        }
-
-        if offset > 0 {
-            if offset >= self.pending_in.len() {
-                self.pending_in.clear();
-            } else {
-                self.pending_in.drain(..offset);
-            }
-        }
-
-        Ok(())
+        self.process_pending(out, false)
     }
 
-    /// Vacía de forma limpia las muestras pendientes al final de la pista (EOF).
+    /// Compensa el retardo de grupo incluso cuando el último bloque está completo.
+    /// Las llamadas adicionales al final de la misma pista no generan muestras.
     pub fn flush_to_f64(&mut self, out: &mut Vec<f64>) -> Result<()> {
-        if self.pending_in.is_empty() {
-            return Ok(());
+        self.process_pending(out, true)
+    }
+
+    fn process_pending(&mut self, out: &mut Vec<f64>, eof: bool) -> Result<()> {
+        // Redondeo acumulado: una sola vez por flujo, independiente del tamaño de los paquetes.
+        let target = ((u128::from(self.input_frames) * u128::from(self.output_rate)
+            + u128::from(self.input_rate / 2))
+            / u128::from(self.input_rate)) as u64;
+        let ch = self.channels;
+        let mut offset = 0;
+        let mut empty_blocks = 0;
+        loop {
+            let needed = self.resampler.input_frames_next();
+            let end = offset + needed * ch;
+            if eof && self.output_frames >= target {
+                break;
+            }
+            if end > self.pending_in.len() {
+                if !eof {
+                    break;
+                }
+                self.pending_in.resize(end, 0.0);
+            }
+            let input = InterleavedSlice::new(&self.pending_in[offset..end], ch, needed)
+                .map_err(|e| AudioError::Decode(format!("rubato entrada: {e}")))?;
+            let mut output = InterleavedSlice::new_mut(
+                &mut self.scratch_out,
+                ch,
+                self.resampler.output_frames_max(),
+            )
+            .map_err(|e| AudioError::Decode(format!("rubato salida: {e}")))?;
+            let (used, produced) = self
+                .resampler
+                .process_into_buffer(&input, &mut output, None)
+                .map_err(|e| AudioError::Decode(format!("rubato: {e}")))?;
+            if produced == 0 {
+                empty_blocks += 1;
+            } else {
+                empty_blocks = 0;
+            }
+            if used == 0 || empty_blocks > 64 {
+                return Err(AudioError::Decode("remuestreador sin avance".into()));
+            }
+            offset += used * ch;
+            let skip = self.skip.min(produced);
+            self.skip -= skip;
+            let count = (produced - skip).min(target.saturating_sub(self.output_frames) as usize);
+            out.extend_from_slice(&self.scratch_out[skip * ch..(skip + count) * ch]);
+            self.output_frames += count as u64;
         }
-        let partial_frames = self.pending_in.len() / self.channels;
-        if partial_frames == 0 {
+        if eof {
             self.pending_in.clear();
-            return Ok(());
+        } else {
+            self.pending_in.drain(..offset);
         }
-
-        let needed_frames = self.resampler.input_frames_next();
-        let needed_samples = needed_frames * self.channels;
-        self.pending_in.resize(needed_samples, 0.0);
-
-        let max_out_frames = self.resampler.output_frames_max();
-        let in_adapter = InterleavedSlice::new(&self.pending_in, self.channels, needed_frames)
-            .map_err(|e| AudioError::Decode(format!("rubato flush in_adapter: {e}")))?;
-        let mut out_adapter =
-            InterleavedSlice::new_mut(&mut self.scratch_out, self.channels, max_out_frames)
-                .map_err(|e| AudioError::Decode(format!("rubato flush out_adapter: {e}")))?;
-
-        let indexing = Indexing {
-            input_offset: 0,
-            output_offset: 0,
-            partial_len: Some(partial_frames),
-            active_channels_mask: None,
-        };
-
-        let (_, produced) = self
-            .resampler
-            .process_into_buffer(&in_adapter, &mut out_adapter, Some(&indexing))
-            .map_err(|e| AudioError::Decode(format!("rubato flush: {e}")))?;
-
-        let ratio = f64::from(self.output_rate) / f64::from(self.input_rate);
-        let expected_partial = ((partial_frames as f64) * ratio).round() as usize;
-        let trimmed = produced.min(expected_partial);
-
-        out.extend_from_slice(&self.scratch_out[..trimmed * self.channels]);
-        self.pending_in.clear();
         Ok(())
     }
 }
@@ -263,10 +262,7 @@ mod tests {
         rs.process_i32_to_f64(&input, &mut out).unwrap();
         rs.flush_to_f64(&mut out).unwrap();
         let out_frames = out.len() / 2;
-        assert!(
-            (out_frames as i64 - 4800).abs() < 300,
-            "frames esperados ~4800, obtenidos {out_frames}"
-        );
+        assert_eq!(out_frames, 4800);
     }
 
     #[test]
@@ -287,13 +283,50 @@ mod tests {
         let elapsed = start.elapsed();
 
         let out_frames = out.len() / 2;
-        assert!(
-            (out_frames as i64 - 96_000).abs() < 1024,
-            "frames esperados ~96000, obtenidos {out_frames}"
-        );
-        assert!(
-            elapsed < std::time::Duration::from_millis(250),
-            "remuestreo FFT 88.2->96 kHz demasiado lento para 1 s: {elapsed:?}"
-        );
+        assert_eq!(out_frames, 96_000);
+        eprintln!("Tiempo de remuestreo de 1 s: {elapsed:?}");
+        // La prueba funcional no depende de la carga del equipo en debug.
+        if !cfg!(debug_assertions) {
+            assert!(
+                elapsed < std::time::Duration::from_millis(250),
+                "FFT: {elapsed:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn preserves_last_impulse_in_partial_and_full_blocks() {
+        for (from, to, n) in [
+            (44_100, 48_000, 44_100),
+            (48_000, 96_000, 10_240),
+            (96_000, 44_100, 500),
+            (44_100, 48_000, 1),
+            (48_000, 44_100, 44_901),
+        ] {
+            let mut rs = AudioResampler::new(from, to, 2).unwrap();
+            let mut x = vec![0; 2 * n];
+            x[2 * n - 2] = 1 << 30;
+            for chunk in [2 * 1152, 2 * n] {
+                rs.reset();
+                let mut out = vec![];
+                for b in x.chunks(chunk) {
+                    rs.process_i32_to_f64(b, &mut out).unwrap();
+                }
+                rs.flush_to_f64(&mut out).unwrap();
+                rs.flush_to_f64(&mut out).unwrap();
+                let frames = (n as f64 * to as f64 / from as f64).round() as usize;
+                assert_eq!(out.len(), 2 * frames);
+                assert!(
+                    out.as_chunks::<2>()
+                        .0
+                        .iter()
+                        .rev()
+                        .take(8)
+                        .any(|v| v[0].abs() > 0.02),
+                    "{from}->{to} n={n}"
+                );
+                assert!(out.as_chunks::<2>().0.iter().all(|v| v[1] == 0.0));
+            }
+        }
     }
 }

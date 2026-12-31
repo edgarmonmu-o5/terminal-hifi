@@ -1,6 +1,44 @@
-# Terminal Hi-Fi (`v0.7.0`)
+# Terminal Hi-Fi 0.8.0
 
-Reproductor de audio Hi-Fi **bit-perfect** para terminal escrito en **Rust (Edition 2024) + C++17**, con un motor de audio completamente desacoplado (`audio-core`) diseñado para funcionar primero con máxima solidez y eficiencia en terminal (`terminal-hifi`) y servir después como base para una futura interfaz gráfica.
+Reproductor de archivos locales con un motor compartido en Rust y C++17. Puedes usar la terminal en Windows y Linux o abrir la ventana de escritorio en Windows.
+
+## Inicio rápido
+
+Necesitas Rust 1.94 o posterior y un compilador de C++17. En Windows instala las herramientas de compilación de Visual Studio con la carga de trabajo de C++ y usa Rust MSVC de 64 bits.
+
+### Windows
+
+Desde la raíz del repositorio, en PowerShell, ejecuta el comando correspondiente.
+
+```powershell
+# Abrir la ventana nativa
+cargo run --release --locked -p player-tui --bin terminal-hifi-gui
+
+# Abrir la terminal clásica
+cargo run --release --locked -p player-tui --bin terminal-hifi
+
+# Generar ambos ejecutables en target/release
+cargo build --release --locked -p player-tui --bins
+```
+
+En la ventana, selecciona **Abrir música** o arrastra archivos y carpetas. **Encolar** añade más canciones. Haz clic en una pista para reproducirla, en la barra de tiempo para desplazarte o en el botón de modo para cambiar entre Bit-Perfect y DSP. La rueda del ratón desplaza la cola. Los atajos incluyen espacio, flechas izquierda y derecha, M, N, P, B, R y A.
+
+El modo Bit-Perfect delega el volumen al equipo cuando el controlador lo admite. Si aparece bloqueado, elige **DSP 64** para ajustar el volumen digital. El silencio funciona en ambos modos. El volumen digital y el silencio se conservan durante la sesión. Al volver a Bit-Perfect se retira la atenuación digital.
+
+### Linux
+
+En Debian y Ubuntu instala `build-essential pkg-config libasound2-dev`. En Arch y EndeavourOS instala `base-devel pkgconf alsa-lib`. Cierra otras aplicaciones que estén ocupando la salida directa.
+
+```bash
+cargo run --release --locked -p player-tui -- --list-devices
+cargo run --release --locked -p player-tui -- --device hw:0,0 ~/Música
+```
+
+Elige el identificador `hw:` de tu tarjeta en la lista. El valor inicial es `hw:0,0`. El programa solicita acceso directo con frecuencia exacta y desactiva el remuestreo de ALSA. Para una prueba sin bocinas usa `--device null`. Esta salida descarta el audio y nunca se identifica como Bit-Perfect.
+
+### Qué indica la ruta de señal
+
+El indicador Bit-Perfect se calcula a partir de la configuración de salida, frecuencia, precisión y procesamiento. La verificación física del convertidor de audio (DAC) requiere una prueba externa. Que un controlador acepte la frecuencia de la portadora PCM por sí solo no confirma la compatibilidad con DoP. Para equipos sin DoP usa `--dsd-pcm` o el modo DSP. El silencio DoP conserva el reloj y envía el patrón de reposo DSD. El DSP convierte primero los archivos DSD a PCM.
 
 ---
 
@@ -9,19 +47,19 @@ Reproductor de audio Hi-Fi **bit-perfect** para terminal escrito en **Rust (Edit
 - **Salida Audiófila Bit-Perfect y Control de Hardware**:
   - **WASAPI Modo Exclusivo** en Windows (`EventsExclusive` y `PollingExclusive` con sonda DMA de 35 ms y protección cíclica WaveRT) sin pasar jamás por el mezclador del sistema.
   - Cambio automático de frecuencia de muestreo por pista (`44.1 / 48 / 88.2 / 96 / 176.4 / 192 / 352.8 / 384 kHz`), volumen físico del DAC (`IAudioEndpointVolume`) en modo Bit-Perfect y detección de desconexión de dispositivo (`device_lost`).
-  - Trait `AudioBackend` preparado para **ALSA directo al hardware (`hw:CARD,DEV`)** en Linux.
+  - Salida **ALSA directa (`hw:CARD,DEV`)** en Linux con formatos S16_LE, S24_3LE y S32_LE.
 - **Formatos Soportados y DSD Nativo (DSD64 – DSD512)**:
   - **PCM / Lossless / Lossy** (`symphonia` 0.6 con `gapless = true`): **FLAC**, **WAV**, **AIFF**, **ALAC**, **MP3**, **Ogg Vorbis** y **AAC / M4A**.
   - **Sony `.dsf`** y **Philips `.dff` (DSDIFF)**: reproducción por **DoP v1.1** (`0x05`/`0xFA` en 24 bits) y decimación automática **DSD → PCM** directa a la frecuencia nativa del DAC sin remuestreo intermedio (con lectura bufferizada de 256–512 KB, lotes adaptativos e integración directa de bits sin inversión en tiempo real).
 - **Núcleo DSP Nativo en C++17 (`thfi_dsp`) y Remuestreo 64-bit**:
-  - Modo **Bit-Perfect** (bypass total del DSP) o modo **DSP 64-bit C++** alternables en caliente (`[b]`): ganancia en doble precisión (`f64`), protección anti-clipping y **dithering TPDF** a 16/24/32 bits.
+  - Modo **Bit-Perfect** (bypass total del DSP) o modo **DSP 64-bit C++** alternables con reapertura de la salida en la posición actual (`[b]`): ganancia en doble precisión (`f64`), protección anti-clipping y **dithering TPDF** a 16/24/32 bits.
   - Decimador FIR paso bajo fase lineal ventana Kaiser (`beta = 8.6`, 512–2048 taps, LUT `float32`, desenrollado 4× y ruta directa intercalada para `.dff`).
   - Remuestreador síncrono de fase lineal **`rubato::Fft<f64>`** (`BlackmanHarris2`) cuando se activa fallback de remuestreo en modo DSP.
 - **Arquitectura Tiempo Real Lock-Free e Inmunidad a Ahorro de Energía**:
   - Hilo de render (`thfi-render`) con **cero asignaciones en el heap** (verificable con `--features rt-alloc-check`), cero `Mutex`/`RwLock` y ring buffers SPSC lock-free (`rtrb`).
   - Prioridad multimedia **MMCSS `"Pro Audio"`** en `thfi-render`, **MMCSS `"Audio"`** en `thfi-decode` y desactivación de **`ThreadPowerThrottling` (`EcoQoS`)** en Windows 10/11 para evitar cortes incluso en Ahorro de Energía.
 - **True Gapless y Cola de Reproducción Interactiva Navegable**:
-  - Precarga en segundo plano (`DualSourcePreloader`, hilo `thfi-preload`) para transiciones **True Gapless (0 ms)** sin reabrir el DAC cuando coincide el formato, o cambio limpio de frecuencia si varía.
+  - Precarga en segundo plano (`DualSourcePreloader`, hilo `thfi-preload`) para transiciones **sin pausa** sin reabrir el DAC cuando coincide el formato, o cambio limpio de frecuencia si varía.
   - Panel de **Cola (`Cola`) navegable de arriba a abajo** (`↑`/`↓`, `j`/`k`, `PgUp`/`PgDn`, `Home`/`End`) con scroll persistente (`ListState`) y salto directo a la pista resaltada con `Enter`.
 - **ReplayGain 2.0 (EBU R128) y Escáner Asíncrono en Segundo Plano**:
   - Lectura de etiquetas `REPLAYGAIN_*`, modos `Off` / `Pista` / `Álbum` (`[r]`) y preamplificador configurable `[-15.0, +15.0] dB`.
@@ -45,7 +83,7 @@ TERMINAL HIFI/
 │   │   ├── build.rs                 # Compilación nativa C++17 (`thfi_dsp`) con respaldo Rust para cross-check
 │   │   ├── cpp/                     # Núcleo DSP nativo en C++17 (`dsp.h`, `dsp.cpp`)
 │   │   ├── src/
-│   │   │   ├── backend/             # WASAPI Exclusivo (Windows) + trait preparado para ALSA `hw:` (Linux)
+│   │   │   ├── backend/             # WASAPI Exclusivo (Windows) + ALSA `hw:` (Linux)
 │   │   │   ├── decoder/             # Symphonia (gapless), `.dsf` y `.dff` nativos (DoP + DSD→PCM) y `DualSourcePreloader`
 │   │   │   ├── dsp.rs               # Enlace FFI seguro al DSP C++17 (ganancia 64-bit, TPDF, FIR DSD→PCM planar e intercalado)
 │   │   │   ├── format.rs            # Bus canónico `i32` justificado a la izquierda (`S16`, `S24Packed`, `S24In32`, `S32`)
@@ -59,7 +97,10 @@ TERMINAL HIFI/
 │   │   ├── examples/play.rs         # Reproductor CLI ligero con controles interactivos y `--features rt-alloc-check`
 │   │   └── tests/                   # Pruebas de integración (`decode_wav`, `decode_dsf`, `decode_dff`, `gapless`)
 │   └── player-tui/                  # Binario `terminal-hifi` (`ratatui` 0.30 + `crossterm` 0.29 + `image` 0.25)
-│       └── src/                     # `main.rs`, `app.rs` (cola navegable + RG async), `browser.rs`, `cover.rs`, `ui.rs`
+│       └── src/
+│           ├── lib.rs               # Estado, explorador y portadas compartidos
+│           ├── main.rs              # Terminal (Windows y Linux)
+│           └── bin/                 # terminal-hifi-gui.rs y desktop/ (Windows, Win32 + GDI)
 └── README.md
 ```
 
@@ -67,7 +108,7 @@ TERMINAL HIFI/
 
 ## Reglas Estrictas de Tiempo Real
 
-El hilo de salida de audio (`thfi-render`) garantiza determinismo estricto:
+El bucle WASAPI de salida (`thfi-render`) está diseñado con estas reglas.
 
 1. **Cero asignaciones en el heap** dentro del bucle en tiempo real (auditable en ejecución mediante `--features rt-alloc-check` con `assert_no_alloc`).
 2. **Cero `Mutex`, `RwLock`, `log::*` o E/S de disco** dentro del bucle RT.
@@ -81,6 +122,7 @@ El hilo de salida de audio (`thfi-render`) garantiza determinismo estricto:
 
 | Versión | Fecha | Enfoque principal |
 | --- | --- | --- |
+| **`v0.8.0`** | 2026-12-31 | Ventana nativa de Windows, ALSA en Linux, silencio DoP, continuidad de la cola y fin del remuestreo |
 | **`v0.7.0`** | 2026-12-31 | Portada fija siempre en **Color HD 24-bit** con marco blanco (se elimina `[c]` y modos ASCII), **espectro FFT simétrico de 64 bandas** (`20 Hz ↔ 20 kHz`) y **Cola desplazable/navegable** (`↑`/`↓`, `PgUp`/`PgDn`, `Enter`) |
 | **`v0.6.0`** | 2026-12-30 | Soporte nativo optimizado para **`.dff` (Philips DSDIFF)** con decimación intercalada directa en C++17 (DSD64–DSD512), lectura de 512 KB, fusión multi-etiqueta (`DIIN` + `ID3v2`) y gradiente suave continuo en vúmetros y espectro FFT |
 | **`v0.5.0`** | 2026-12-30 | Arranque sin argumentos CLI y **Explorador de Música** integrado en terminal (`[o]`/`[Tab]`): navegación por unidades/carpetas, accesos rápidos `[1..5]`, filtro en vivo `[/]`, ruta directa `[g]`, reproducción de álbum `[p]` y encolado Gapless `[e]` |
@@ -93,6 +135,14 @@ El hilo de salida de audio (`thfi-render`) garantiza determinismo estricto:
 ---
 
 ## Historial Detallado de Versiones y Cambios (Changelog)
+
+### 0.8.0 · Reproducción y escritorio
+
+- El volumen y el silencio se aplican antes del primer bloque al cambiar de pista o reabrir la salida.
+- La salida PCM silenciada entrega ceros. DoP mantiene los marcadores alternados incluso en pausa.
+- El remuestreador descarta el retardo inicial del filtro y vacía su cola hasta alcanzar la duración calculada. La prueba incluye un impulso en la última muestra.
+- La cola se entrega antes de decodificar. El título y el contador siguen los frames enviados al dispositivo, incluso al cruzar varias pistas breves en una actualización. El dispositivo puede añadir su propia latencia.
+- La interfaz nativa y la terminal comparten `App`. La salida de Linux utiliza la biblioteca ALSA del sistema.
 
 ### `v0.7.0` — 2026-12-31 · Portada HD Permanente con Marco Blanco, FFT Simétrico y Cola Navegable
 
@@ -217,7 +267,7 @@ El hilo de salida de audio (`thfi-render`) garantiza determinismo estricto:
 
 - **Rust `1.94+`** (Edition 2024)
 - **Windows**: Visual Studio Build Tools (`cl.exe` con soporte C++17) para compilar el módulo nativo `thfi_dsp`
-- **Linux**: `g++` o `clang++` con soporte C++17 (backend ALSA `hw:` preparado en `src/backend/alsa.rs`)
+- **Linux**: `g++` o `clang++` con soporte C++17 más pkg-config y los archivos de desarrollo de ALSA
 
 ### Ejecutar la TUI (`terminal-hifi`)
 
@@ -270,8 +320,8 @@ cargo run --release -p player-tui -- --dsd-pcm tema.dff
 | `←` / `→` | Retroceder / Avanzar 5 s (`Seek`) |
 | `n` / `p` | Siguiente / Anterior pista (o reiniciar pista si lleva > 3 s) |
 | `+` (`=`) / `-` | Volumen (Hardware DAC en Bit-Perfect, o 64-bit TPDF en modo DSP) |
-| `m` | Silenciar (solo en modo DSP) |
-| `b` | Alternar **Bit-Perfect** ↔ **DSP 64-bit C++** en caliente |
+| `m` | Silenciar o restaurar la salida PCM o DoP |
+| `b` | Alternar **Bit-Perfect** ↔ **DSP 64-bit C++** conservando la posición |
 | `r` | Ciclar **ReplayGain 2.0** (`Off` → `Pista` → `Álbum`) |
 | `t` | Alternar temporización WASAPI (`Events` ↔ `Polling`) |
 | `a` | Analizar sonoridad **EBU R128** en segundo plano (sin bloquear la interfaz) |
@@ -292,8 +342,8 @@ cargo run -p audio-core --features rt-alloc-check --example play -- ruta\cancion
 ## Pruebas y Verificación de Calidad
 
 ```powershell
-# Suite completa de pruebas unitarias y de integración (45 pruebas)
-cargo test --workspace
+# Suite completa de pruebas unitarias y de integración
+cargo test --workspace --locked
 
 # Análisis estático estricto (incluyendo auditoría RT `rt-alloc-check`)
 cargo clippy --workspace --all-targets -- -D warnings
@@ -302,3 +352,11 @@ cargo clippy --workspace --all-targets --features audio-core/rt-alloc-check -- -
 # Verificación cruzada para Linux
 cargo check --workspace --target x86_64-unknown-linux-gnu
 ```
+
+## Comprobación antes de distribuir
+
+1. Reproduce un WAV corto seguido de otro del mismo formato. El título debe cambiar al consumir la última muestra de la primera pista.
+2. En DSP selecciona 25 % de volumen, activa el silencio y cambia de pista. Verifica ambos controles antes de restaurar el sonido.
+3. Prueba pistas de 44.1 y 48 kHz con una salida compatible. Comprueba la frecuencia en el panel del DAC y el avance de la cola.
+4. En Windows abre la ventana, selecciona varios archivos, agrega una carpeta arrastrándola y prueba los controles. Comprueba también la terminal y el cambio de temporización con T.
+5. Con hardware compatible con DoP, comprueba con volumen físico bajo el silencio, la pausa y la reanudación. Repite con conversión a PCM.
