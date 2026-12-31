@@ -32,7 +32,9 @@ use crate::backend::{
     AudioBackend, DeviceInfo, OutputStream, RenderSource, SharedState, StreamRequest,
 };
 use crate::error::{AudioError, Result};
-use crate::format::{ContainerFormat, NegotiatedFormat, candidate_containers_for_format, pack_into};
+use crate::format::{
+    ContainerFormat, NegotiatedFormat, candidate_containers_for_format, pack_into,
+};
 use crate::meter::MeterAccumulator;
 use crate::signal_path::WasapiTimingMode;
 use crate::spectrum::push_fft_tap_rt;
@@ -99,8 +101,7 @@ impl MmcssGuard {
         let mut task_index: u32 = 0;
         // SAFETY: `task_utf16` es una cadena UTF-16 válida terminada en nulo
         // y `task_index` apunta a un `u32` válido en la pila.
-        let handle =
-            unsafe { AvSetMmThreadCharacteristicsW(task_utf16.as_ptr(), &mut task_index) };
+        let handle = unsafe { AvSetMmThreadCharacteristicsW(task_utf16.as_ptr(), &mut task_index) };
         if handle.is_null() {
             None
         } else {
@@ -200,7 +201,9 @@ impl AudioBackend for WasapiBackend {
 
         let mut devices = Vec::with_capacity(count as usize);
         for idx in 0..count {
-            let dev = collection.get_device_at_index(idx).map_err(map_wasapi_err)?;
+            let dev = collection
+                .get_device_at_index(idx)
+                .map_err(map_wasapi_err)?;
             let id = dev.get_id().map_err(map_wasapi_err)?;
             let name = dev
                 .get_friendlyname()
@@ -548,40 +551,12 @@ fn fill_and_write(
     src: &mut RenderSource,
     render_client: &AudioRenderClient,
 ) -> std::result::Result<(), RtLoopError> {
-    // Vaciado inmediato y lock-free del ring buffer tras un `seek`.
-    if src.shared.flush_ring.swap(false, Ordering::AcqRel) {
-        let queued = src.samples.slots();
-        let aligned = (queued / channels) * channels;
-        if aligned > 0
-            && let Ok(chunk) = src.samples.read_chunk(aligned)
-        {
-            chunk.commit_all();
-        }
-    }
-
     let frames = (avail_frames as usize).min(max_frames);
     if frames == 0 {
         return Ok(());
     }
-
     let n_samples = frames * channels;
-    let dst = &mut samples[..n_samples];
-
-    if src.shared.paused.load(Ordering::Relaxed) {
-        dst.fill(0);
-    } else {
-        let (got, rest) = src.samples.pop_partial_slice(dst);
-        if !rest.is_empty() {
-            rest.fill(0);
-            if !src.shared.eos.load(Ordering::Acquire) {
-                src.shared.underruns.fetch_add(1, Ordering::Relaxed);
-            }
-        }
-        src.shared
-            .frames_played
-            .fetch_add((got.len() / channels) as u64, Ordering::Relaxed);
-    }
-
+    let consumed = src.fill(&mut samples[..n_samples], channels);
     meter.process(&samples[..n_samples], &mut src.meter);
 
     if let Some(fft_tap) = &mut src.fft_tap {
@@ -593,7 +568,11 @@ fn fill_and_write(
 
     render_client
         .write_to_device(&bytes[..n_bytes], None)
-        .map_err(|_| RtLoopError::WriteDevice)
+        .map_err(|_| RtLoopError::WriteDevice)?;
+    src.shared
+        .frames_played
+        .fetch_add(consumed as u64, Ordering::Release);
+    Ok(())
 }
 
 struct WasapiSetup {
@@ -680,7 +659,11 @@ fn setup_wasapi_client(req: &StreamRequest) -> Result<WasapiSetup> {
                 "el dispositivo '{}' no acepta {} Hz{} en modo exclusivo",
                 device_name,
                 req.format.sample_rate,
-                if req.format.is_dop { " (DoP 24-bit)" } else { "" }
+                if req.format.is_dop {
+                    " (DoP 24-bit)"
+                } else {
+                    ""
+                }
             ),
         })?;
 
@@ -719,12 +702,9 @@ fn setup_wasapi_client(req: &StreamRequest) -> Result<WasapiSetup> {
                 buffer_duration_hns: poll_period * 4,
                 period_hns: poll_period,
             };
-            if let Err(err) = audio_client.initialize_client(
-                &wave_fmt,
-                Direction::Render,
-                active_poll_mode,
-                None,
-            ) {
+            if let Err(err) =
+                audio_client.initialize_client(&wave_fmt, Direction::Render, active_poll_mode, None)
+            {
                 if let WasapiError::Windows(ref werr) = err
                     && werr.code() == wasapi::AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED
                 {
@@ -755,7 +735,9 @@ fn setup_wasapi_client(req: &StreamRequest) -> Result<WasapiSetup> {
             let probe_silence = vec![0u8; probe_frames as usize * blockalign];
             let dma_advanced = if render_client.write_to_device(&probe_silence, None).is_ok() {
                 let pad_written = audio_client.get_current_padding().unwrap_or(0);
-                if pad_written > 0 && pad_written < buffer_frames && audio_client.start_stream().is_ok()
+                if pad_written > 0
+                    && pad_written < buffer_frames
+                    && audio_client.start_stream().is_ok()
                 {
                     thread::sleep(Duration::from_millis(35));
                     let pad_after = audio_client.get_current_padding().unwrap_or(pad_written);
@@ -842,7 +824,9 @@ fn select_device(enumerator: &DeviceEnumerator, query: Option<&str>) -> Result<D
                 .map_err(map_wasapi_err)?;
             let count = collection.get_nbr_devices().map_err(map_wasapi_err)?;
             for idx in 0..count {
-                let dev = collection.get_device_at_index(idx).map_err(map_wasapi_err)?;
+                let dev = collection
+                    .get_device_at_index(idx)
+                    .map_err(map_wasapi_err)?;
                 if let Ok(name) = dev.get_friendlyname()
                     && name.to_lowercase().contains(&needle_lower)
                 {
@@ -879,7 +863,9 @@ fn get_endpoint_hw_volume(device_id: &str) -> Option<f32> {
     // SAFETY: Préstamo seguro del puntero `IMMDevice*` vivo en este ámbito.
     unsafe {
         let imm = IMMDevice::from_raw_borrowed(&raw)?;
-        let vol = imm.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None).ok()?;
+        let vol = imm
+            .Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None)
+            .ok()?;
         vol.GetMasterVolumeLevelScalar()
             .ok()
             .map(|v| v.clamp(0.0, 1.0))

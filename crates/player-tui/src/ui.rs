@@ -6,8 +6,8 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Gauge, List, ListItem, ListState, Paragraph, Wrap};
 
-use crate::app::App;
-use crate::browser::{BrowserEntryKind, BrowserInputMode};
+use player_tui::app::App;
+use player_tui::browser::{BrowserEntryKind, BrowserInputMode};
 
 /// Dibuja la pantalla completa de **Terminal Hi-Fi** (portada, metadatos, transporte,
 /// vúmetros y espectro FFT con gradiente suave continuo, ruta de señal y explorador).
@@ -121,7 +121,7 @@ fn draw_metadata_header(frame: &mut Frame, app: &App, area: Rect) {
 
     let mode_badge = if bit_perfect_verified {
         Span::styled(
-            " [BIT-PERFECT VERIFICADO] ",
+            " [RUTA BIT-PERFECT] ",
             Style::default()
                 .fg(Color::Black)
                 .bg(Color::Green)
@@ -169,7 +169,10 @@ fn draw_metadata_header(frame: &mut Frame, app: &App, area: Rect) {
     if let Some(sp) = &app.current_signal_path {
         tech_parts.push(format!("{} ({})", sp.source_codec, sp.source_container));
         tech_parts.push(format!("{} Hz", sp.source_sample_rate));
-        tech_parts.push(format!("{}-bit / {} ch", sp.source_bits, sp.source_channels));
+        tech_parts.push(format!(
+            "{}-bit / {} ch",
+            sp.source_bits, sp.source_channels
+        ));
     }
     if let Some(kbps) = meta.bitrate_kbps {
         tech_parts.push(format!("{kbps} kbps"));
@@ -221,18 +224,23 @@ fn draw_metadata_header(frame: &mut Frame, app: &App, area: Rect) {
         .title(" Terminal Hi-Fi · Metadatos ")
         .borders(Borders::ALL)
         .border_style(Style::default().fg(Color::Cyan));
-    frame.render_widget(Paragraph::new(lines).block(block).wrap(Wrap { trim: true }), area);
+    frame.render_widget(
+        Paragraph::new(lines).block(block).wrap(Wrap { trim: true }),
+        area,
+    );
 }
 
 fn draw_progress_bar(frame: &mut Frame, app: &App, area: Rect) {
     let (pos, dur, vol_text, underruns) = if let Some(pb) = app.playback.as_ref() {
         let vol_pct = (pb.volume() * 100.0).round() as u32;
         let mute_str = if pb.is_muted() { " [MUTE]" } else { "" };
-        let vol_label = format!(
-            "Vol: {vol_pct}% ({}){mute_str}",
-            pb.volume_mode().label()
-        );
-        (pb.position_secs(), pb.duration_secs(), vol_label, pb.underruns())
+        let vol_label = format!("Vol: {vol_pct}% ({}){mute_str}", pb.volume_mode().label());
+        (
+            pb.position_secs(),
+            pb.duration_secs(),
+            vol_label,
+            pb.underruns(),
+        )
     } else {
         (0.0, None, String::from("Vol: --"), 0)
     };
@@ -263,11 +271,7 @@ fn draw_progress_bar(frame: &mut Frame, app: &App, area: Rect) {
                 .borders(Borders::ALL)
                 .border_style(Style::default().fg(Color::Blue)),
         )
-        .gauge_style(
-            Style::default()
-                .fg(Color::Cyan)
-                .bg(Color::Rgb(25, 30, 40)),
-        )
+        .gauge_style(Style::default().fg(Color::Cyan).bg(Color::Rgb(25, 30, 40)))
         .ratio(ratio)
         .label(label);
 
@@ -338,7 +342,8 @@ fn render_vu_line(ch: &str, rms_db: f32, peak_db: f32, bar_width: usize) -> Line
     let rms_norm = ((rms_db + 60.0) / 60.0).clamp(0.0, 1.0);
     let peak_norm = ((peak_db + 60.0) / 60.0).clamp(0.0, 1.0);
     let rms_cols = (rms_norm * bar_width as f32).round() as usize;
-    let peak_col = ((peak_norm * bar_width as f32).round() as usize).min(bar_width.saturating_sub(1));
+    let peak_col =
+        ((peak_norm * bar_width as f32).round() as usize).min(bar_width.saturating_sub(1));
 
     let mut spans = Vec::with_capacity(bar_width + 3);
     spans.push(Span::styled(
@@ -361,7 +366,10 @@ fn render_vu_line(ch: &str, rms_db: f32, peak_db: f32, bar_width: usize) -> Line
         } else if i < rms_cols {
             spans.push(Span::styled("█", Style::default().fg(color)));
         } else {
-            spans.push(Span::styled("·", Style::default().fg(Color::Rgb(42, 48, 56))));
+            spans.push(Span::styled(
+                "·",
+                Style::default().fg(Color::Rgb(42, 48, 56)),
+            ));
         }
     }
 
@@ -532,11 +540,7 @@ fn draw_queue(frame: &mut Frame, app: &mut App, area: Rect) {
             } else {
                 "  "
             };
-            let suffix = if is_preloaded {
-                " [Gapless Listo]"
-            } else {
-                ""
-            };
+            let suffix = if is_preloaded { " [Gapless Listo]" } else { "" };
             let style = if is_playing {
                 Style::default()
                     .fg(Color::Cyan)
@@ -589,7 +593,10 @@ fn draw_queue(frame: &mut Frame, app: &mut App, area: Rect) {
 }
 
 fn draw_footer(frame: &mut Frame, app: &App, area: Rect) {
-    let mut status_spans = vec![Span::styled(" Estado: ", Style::default().fg(Color::DarkGray))];
+    let mut status_spans = vec![Span::styled(
+        " Estado: ",
+        Style::default().fg(Color::DarkGray),
+    )];
     if let Some(pct) = app.rg_analysis_progress() {
         status_spans.push(Span::styled(
             format!("[⟳ EBU R128 {pct}%] "),
@@ -790,14 +797,12 @@ fn draw_browser_modal(frame: &mut Frame, app: &App, area: Rect) {
             .collect()
     };
 
-    let list = List::new(items)
-        .highlight_symbol("▶ ")
-        .highlight_style(
-            Style::default()
-                .fg(Color::Black)
-                .bg(Color::Cyan)
-                .add_modifier(Modifier::BOLD),
-        );
+    let list = List::new(items).highlight_symbol("▶ ").highlight_style(
+        Style::default()
+            .fg(Color::Black)
+            .bg(Color::Cyan)
+            .add_modifier(Modifier::BOLD),
+    );
     let mut state = ListState::default().with_selected(app.browser.selected_index());
     frame.render_stateful_widget(list, sections[1], &mut state);
 

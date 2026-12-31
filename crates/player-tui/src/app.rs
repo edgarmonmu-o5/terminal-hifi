@@ -162,10 +162,10 @@ impl App {
     pub fn replace_queue_and_play(&mut self, paths: Vec<PathBuf>, start_idx: usize) {
         let new_queue = build_queue_entries(paths);
         if new_queue.is_empty() {
-            self.status_message =
-                String::from("No se encontraron archivos de audio soportados");
+            self.status_message = String::from("No se encontraron archivos de audio soportados");
             return;
         }
+        self.cancel_replaygain_job();
         self.queue = new_queue;
         self.queue_state = ListState::default();
         self.browser.close();
@@ -193,15 +193,16 @@ impl App {
         let first_new_idx = self.queue.len();
         self.queue.extend(new_entries);
 
-        if self.playback.is_none() {
+        if self.playback.as_ref().is_none_or(Playback::is_finished) {
             self.browser.close();
             self.start_track(first_new_idx);
         } else {
-            if self.preloaded_idx.is_none()
-                && self.current_idx + 1 < self.queue.len()
-                && let Some(pb) = self.playback.as_ref()
-            {
-                pb.preload_next(self.queue[self.current_idx + 1].path.clone());
+            if let Some(pb) = self.playback.as_ref() {
+                pb.enqueue(
+                    self.queue[first_new_idx..]
+                        .iter()
+                        .map(|entry| entry.path.clone()),
+                );
                 self.preloaded_idx = Some(self.current_idx + 1);
             }
             self.sync_queue_state();
@@ -233,9 +234,20 @@ impl App {
         self.queue_selected = index;
         self.sync_queue_state();
         let path = self.queue[index].path.clone();
+        self.current_meta = TrackMetadata::default();
         self.cover.request_for_path(path.clone());
 
-        match self.player.play_file(&path, &self.opts) {
+        // El decodificador recibe la cola antes del primer read, incluso con pistas
+        // más cortas que el prellenado inicial.
+        self.opts.upcoming = self.queue[index + 1..]
+            .iter()
+            .map(|e| e.path.clone())
+            .collect();
+        let opened = self.player.play_file(&path, &self.opts);
+        self.opts.upcoming.clear();
+        self.opts.start_seconds = 0.0;
+        self.opts.start_paused = false;
+        match opened {
             Ok(mut pb) => {
                 self.current_meta = pb.metadata();
                 if let Some(cached_rg) = self.queue[index].analyzed_rg {
@@ -243,19 +255,13 @@ impl App {
                     pb.update_replay_gain_tags(cached_rg);
                 }
                 self.current_signal_path = Some(pb.signal_path());
-                self.seen_gapless_transitions = pb.gapless_transitions();
-
-                if index + 1 < self.queue.len() {
-                    pb.preload_next(self.queue[index + 1].path.clone());
-                    self.preloaded_idx = Some(index + 1);
-                } else {
-                    self.preloaded_idx = None;
-                }
+                self.seen_gapless_transitions = 0;
+                self.preloaded_idx = (index + 1 < self.queue.len()).then_some(index + 1);
 
                 let neg = pb.negotiated();
                 self.status_message = format!(
-                    "WASAPI Exclusivo ({}) · {} Hz · {:?} · buffer {} frames",
-                    neg.timing_mode.label(),
+                    "{} · {} Hz · {:?} · buffer {} frames",
+                    self.player.backend_name(),
                     neg.sample_rate,
                     neg.container,
                     neg.buffer_frames
@@ -296,22 +302,18 @@ impl App {
             self.spectrum = pb.spectrum_bands();
 
             // Detectar transición True Gapless realizada en caliente sin cerrar WASAPI.
+            let finished = pb.is_finished();
             let transitions = pb.gapless_transitions();
             if transitions > self.seen_gapless_transitions {
+                let advanced = (transitions - self.seen_gapless_transitions) as usize;
                 self.seen_gapless_transitions = transitions;
-                if let Some(next_i) = self.preloaded_idx {
-                    let prev_idx = self.current_idx;
-                    self.current_idx = next_i;
-                    if self.queue_selected == prev_idx {
-                        self.queue_selected = self.current_idx;
-                    }
-                    if self.current_idx + 1 < self.queue.len() {
-                        pb.preload_next(self.queue[self.current_idx + 1].path.clone());
-                        self.preloaded_idx = Some(self.current_idx + 1);
-                    } else {
-                        self.preloaded_idx = None;
-                    }
+                let prev = self.current_idx;
+                self.current_idx = (prev + advanced).min(self.queue.len().saturating_sub(1));
+                if self.queue_selected == prev {
+                    self.queue_selected = self.current_idx;
                 }
+                self.preloaded_idx =
+                    (self.current_idx + 1 < self.queue.len()).then_some(self.current_idx + 1);
                 if self.queue.is_empty() {
                     self.queue_selected = 0;
                     self.queue_state.select(None);
@@ -323,7 +325,9 @@ impl App {
                 if let Some(entry) = self.queue.get(self.current_idx) {
                     self.cover.request_for_path(entry.path.clone());
                 }
-                if let Some(cached_rg) = self.queue.get(self.current_idx).and_then(|e| e.analyzed_rg) {
+                if let Some(cached_rg) =
+                    self.queue.get(self.current_idx).and_then(|e| e.analyzed_rg)
+                {
                     self.current_meta.replay_gain = cached_rg;
                     pb.update_replay_gain_tags(cached_rg);
                 }
@@ -340,13 +344,10 @@ impl App {
                     String::from("⚠ Dispositivo de salida desconectado o invalidado");
             }
 
-            if pb.is_finished() {
-                let pending = pb.take_pending_rate_switch_track();
-                if (pending.is_some() || self.preloaded_idx.is_none())
-                    && self.current_idx + 1 < self.queue.len()
-                {
-                    finished_advance = Some(self.current_idx + 1);
-                }
+            // Una solicitud de precarga no garantiza la transición (EOF, error,
+            // cambio de formato o pistas añadidas al final). Avanzar una sola vez.
+            if finished && !pb.device_lost() && self.current_idx + 1 < self.queue.len() {
+                finished_advance = Some(self.current_idx + 1);
             }
         }
 
@@ -357,7 +358,9 @@ impl App {
 
     /// Alterna pausa / reproducción (`Espacio`).
     pub fn toggle_pause(&mut self) {
-        if let Some(pb) = self.playback.as_ref() {
+        if let Some(pb) = self.playback.as_ref()
+            && !pb.is_finished()
+        {
             let paused = pb.toggle_pause();
             self.status_message = if paused {
                 String::from("En pausa (flujo exclusivo retenido)")
@@ -385,7 +388,9 @@ impl App {
             .as_ref()
             .map(Playback::position_secs)
             .unwrap_or(0.0);
-        if pos > 3.0 {
+        if self.playback.as_ref().is_some_and(Playback::is_finished) {
+            self.start_track(self.current_idx);
+        } else if pos > 3.0 {
             if let Some(pb) = self.playback.as_ref() {
                 pb.seek_secs(0.0);
                 self.status_message = String::from("Reiniciada al principio");
@@ -409,6 +414,9 @@ impl App {
             let target = (pb.volume() + delta).clamp(0.0, 1.0);
             match pb.set_volume(target) {
                 Ok((vol, mode)) => {
+                    if mode == audio_core::VolumeControlMode::SoftwareDsp {
+                        self.opts.software_volume = vol;
+                    }
                     self.status_message =
                         format!("Volumen: {:.0}% ({})", vol * 100.0, mode.label());
                 }
@@ -419,48 +427,47 @@ impl App {
         }
     }
 
-    /// Alterna silencio (`m`, solo en modo DSP).
+    /// Silencio inmediato a la salida, también en DoP y con audio ya en cola.
     pub fn toggle_mute(&mut self) {
         if let Some(pb) = self.playback.as_mut() {
-            if pb.is_bit_perfect_enabled() {
-                self.status_message = String::from(
-                    "Mute digital deshabilitado en Bit-Perfect (pulsa [b] para modo DSP)",
-                );
+            self.opts.muted = pb.toggle_mute();
+            self.status_message = if self.opts.muted {
+                "Silenciado"
             } else {
-                let muted = pb.toggle_mute();
-                self.status_message = if muted {
-                    String::from("Silenciado (DSP)")
-                } else {
-                    String::from("Sonido restaurado (DSP)")
-                };
+                "Sonido restaurado"
             }
+            .into();
         }
     }
 
-    /// Alterna entre modo Bit-Perfect y modo DSP 64-bit C++ (`b`).
+    fn reopen(&mut self) {
+        if let Some(pb) = self.playback.as_ref() {
+            self.opts.start_seconds = if pb.is_finished() {
+                0.0
+            } else {
+                pb.position_secs()
+            };
+            self.opts.start_paused = pb.is_paused();
+            self.start_track(self.current_idx);
+        }
+    }
+
     pub fn toggle_bit_perfect(&mut self) {
         self.opts.bit_perfect = !self.opts.bit_perfect;
         self.opts.allow_resample_fallback = !self.opts.bit_perfect;
-        if let Some(pb) = self.playback.as_mut() {
-            pb.set_bit_perfect(self.opts.bit_perfect);
-        }
-        self.status_message = if self.opts.bit_perfect {
-            String::from("Modo Bit-Perfect activado (bypass DSP total)")
-        } else {
-            String::from("Modo DSP 64-bit C++ activado (ReplayGain / Volumen TPDF)")
-        };
+        // Renegociar DoP/PCM y evitar audio anterior con otra ganancia en el búfer.
+        self.reopen();
     }
 
     /// Cicla ReplayGain 2.0 (`r`: Off -> Pista -> Álbum -> Off).
     pub fn cycle_replay_gain(&mut self) {
         self.opts.replay_gain_mode = self.opts.replay_gain_mode.next();
         if self.opts.replay_gain_mode != audio_core::ReplayGainMode::Off && self.opts.bit_perfect {
-            self.opts.bit_perfect = false;
-            if let Some(pb) = self.playback.as_mut() {
-                pb.set_bit_perfect(false);
+            self.toggle_bit_perfect();
+            if self.playback.is_none() {
+                return;
             }
-        }
-        if let Some(pb) = self.playback.as_mut() {
+        } else if let Some(pb) = self.playback.as_mut() {
             pb.set_replay_gain_mode(self.opts.replay_gain_mode);
         }
         self.status_message = format!("ReplayGain 2.0: {}", self.opts.replay_gain_mode.label());
@@ -523,25 +530,12 @@ impl App {
 
     /// Alterna WASAPI `Events` ↔ `Polling` y reabre el flujo actual en el mismo punto (`t`).
     pub fn toggle_wasapi_timing(&mut self) {
-        self.opts.wasapi_timing = self.opts.wasapi_timing.toggle();
-        let pos = self
-            .playback
-            .as_ref()
-            .map(Playback::position_secs)
-            .unwrap_or(0.0);
-        let idx = self.current_idx;
-        if self.playback.is_some() {
-            self.start_track(idx);
-            if pos > 0.2
-                && let Some(pb) = self.playback.as_ref()
-            {
-                pb.seek_secs(pos);
-            }
+        if cfg!(windows) {
+            self.opts.wasapi_timing = self.opts.wasapi_timing.toggle();
+            self.reopen();
+        } else {
+            self.status_message = "La selección Events/Polling solo corresponde a WASAPI".into();
         }
-        self.status_message = format!(
-            "Temporización WASAPI cambiada a {}",
-            self.opts.wasapi_timing.label()
-        );
     }
 
     /// Lanza análisis EBU R128 asíncrono en segundo plano sobre la pista actual sin bloquear la TUI (`a`).
@@ -576,14 +570,16 @@ impl App {
         let worker_cancel = Arc::clone(&cancel);
         let worker_progress = Arc::clone(&progress_pct);
 
-        match thread::Builder::new().name("thfi-rg".into()).spawn(move || {
-            let res = analyze_track_replaygain_cancellable(
-                &path,
-                &worker_cancel,
-                Some(&worker_progress),
-            );
-            let _ = tx.send(res);
-        }) {
+        match thread::Builder::new()
+            .name("thfi-rg".into())
+            .spawn(move || {
+                let res = analyze_track_replaygain_cancellable(
+                    &path,
+                    &worker_cancel,
+                    Some(&worker_progress),
+                );
+                let _ = tx.send(res);
+            }) {
             Ok(handle) => {
                 self.rg_job = Some(RgAnalysisJob {
                     track_idx,
@@ -671,20 +667,21 @@ impl App {
             }
             Err(mpsc::TryRecvError::Disconnected) => {
                 let _ = self.rg_job.take();
-                self.status_message =
-                    String::from("Error: hilo EBU R128 finalizó inesperadamente");
+                self.status_message = String::from("Error: hilo EBU R128 finalizó inesperadamente");
             }
         }
     }
 
-    /// Cierra limpiamente el análisis en curso y el flujo activo antes de restaurar la terminal.
-    pub fn shutdown(&mut self) {
+    fn cancel_replaygain_job(&mut self) {
         if let Some(mut job) = self.rg_job.take() {
             job.cancel.store(true, Ordering::Relaxed);
             if let Some(handle) = job.handle.take() {
                 let _ = handle.join();
             }
         }
+    }
+    pub fn shutdown(&mut self) {
+        self.cancel_replaygain_job();
         if let Some(pb) = self.playback.take() {
             let _ = pb.stop();
         }
@@ -877,5 +874,174 @@ mod tests {
         let _ = fs::remove_file(&wav1);
         let _ = fs::remove_file(&wav2);
         let _ = fs::remove_file(&wav3);
+    }
+
+    // Reloj manual: el decodificador puede adelantarse sin que el dispositivo
+    // consuma nada. Cada lectura representa un envío real al dispositivo.
+    type Sink = Arc<std::sync::Mutex<Option<RenderSource>>>;
+    struct ManualBackend(Sink);
+    struct ManualStream(Sink, audio_core::NegotiatedFormat);
+    impl AudioBackend for ManualBackend {
+        fn name(&self) -> &'static str {
+            "Manual"
+        }
+        fn list_devices(&self) -> AudioResult<Vec<DeviceInfo>> {
+            Ok(vec![])
+        }
+        fn open(
+            &mut self,
+            r: &StreamRequest,
+            src: RenderSource,
+        ) -> AudioResult<Box<dyn OutputStream>> {
+            *self.0.lock().unwrap() = Some(src);
+            Ok(Box::new(ManualStream(
+                self.0.clone(),
+                audio_core::NegotiatedFormat {
+                    sample_rate: r.format.sample_rate,
+                    channels: r.format.channels,
+                    container: audio_core::ContainerFormat::S32,
+                    bit_perfect: true,
+                    exclusive: true,
+                    timing_mode: r.timing_mode,
+                    hardware_volume_supported: false,
+                    buffer_frames: 128,
+                    device_name: "Control".into(),
+                },
+            )))
+        }
+    }
+    impl OutputStream for ManualStream {
+        fn negotiated(&self) -> &audio_core::NegotiatedFormat {
+            &self.1
+        }
+        fn is_finished(&self) -> bool {
+            let guard = self.0.lock().unwrap();
+            let src = guard.as_ref().unwrap();
+            src.shared.eos.load(Ordering::Acquire) && src.samples.is_empty()
+        }
+        fn stop(self: Box<Self>) -> AudioResult<()> {
+            Ok(())
+        }
+    }
+
+    fn session(paths: Vec<PathBuf>, bit_perfect: bool) -> (App, Sink) {
+        let sink = Arc::new(std::sync::Mutex::new(None));
+        let mut app = App::new(
+            Player::new(Box::new(ManualBackend(sink.clone()))),
+            PlaybackOptions {
+                bit_perfect,
+                ..Default::default()
+            },
+            paths,
+        );
+        app.start_track(0);
+        (app, sink)
+    }
+    fn read(sink: &Sink, frames: usize) -> Vec<i32> {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut out = vec![0; frames * 2];
+        loop {
+            {
+                let mut guard = sink.lock().unwrap();
+                let src = guard.as_mut().unwrap();
+                if src.samples.slots() >= out.len() {
+                    assert_eq!(src.fill(&mut out, 2), frames);
+                    src.shared
+                        .frames_played
+                        .fetch_add(frames as u64, Ordering::Release);
+                    return out;
+                }
+            }
+            assert!(Instant::now() < deadline, "la cola dejó de producir audio");
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    #[test]
+    fn very_short_tracks_advance_only_at_the_output_boundary() {
+        let paths: Vec<_> = (0..3).map(|_| write_test_wav(48_000, 960)).collect();
+        let (mut a, sink) = session(paths.clone(), true);
+        read(&sink, 959);
+        a.tick();
+        assert_eq!(a.current_idx, 0);
+        assert_eq!(a.playback.as_ref().unwrap().current_path(), paths[0]);
+        read(&sink, 1);
+        a.tick();
+        assert_eq!(a.current_idx, 1);
+        assert_eq!(a.playback.as_ref().unwrap().position_secs(), 0.0);
+        read(&sink, 970);
+        a.tick();
+        assert_eq!(a.current_idx, 2);
+        assert_eq!(a.playback.as_ref().unwrap().current_path(), paths[2]);
+        assert_eq!(a.playback.as_ref().unwrap().position_secs(), 10.0 / 48000.0);
+        a.shutdown();
+        for p in paths {
+            let _ = fs::remove_file(p);
+        }
+    }
+
+    #[test]
+    fn next_previous_and_reopen_keep_gain_and_mute_before_first_frame() {
+        let paths = vec![write_test_wav(48000, 48000), write_test_wav(44100, 44100)];
+        let (mut a, sink) = session(paths.clone(), false);
+        a.adjust_volume(-0.75);
+        a.toggle_mute();
+        for action in [App::next_track, App::prev_track, App::reopen] {
+            action(&mut a);
+            let pb = a.playback.as_ref().unwrap();
+            assert!(pb.is_muted());
+            assert_eq!(pb.volume(), 0.25);
+            assert!(read(&sink, 128).iter().all(|&v| v == 0));
+        }
+        a.toggle_mute();
+        let peak = read(&sink, 256)
+            .into_iter()
+            .map(i32::unsigned_abs)
+            .max()
+            .unwrap();
+        assert!((130_000_000..=136_000_000).contains(&peak));
+        a.shutdown();
+        for p in paths {
+            let _ = fs::remove_file(p);
+        }
+    }
+
+    #[test]
+    fn appended_tracks_survive_end_of_decode_and_slow_ui() {
+        let paths: Vec<_> = (0..4).map(|_| write_test_wav(48_000, 480)).collect();
+        let (mut a, sink) = session(vec![paths[0].clone()], true);
+        a.enqueue_paths(paths[1..].to_vec(), "en vivo");
+        // Un único tick puede atravesar varias fronteras.
+        read(&sink, 480 * 3 + 3);
+        a.tick();
+        assert_eq!(a.current_idx, 3);
+        let p = a.playback.as_ref().unwrap();
+        assert_eq!(p.current_path(), paths[3]);
+        assert_eq!(p.gapless_transitions(), 3);
+        assert_eq!(p.position_secs(), 3.0 / 48000.0);
+        a.shutdown();
+        for p in paths {
+            let _ = fs::remove_file(p);
+        }
+    }
+
+    #[test]
+    fn format_switch_reopens_once_and_preserves_mute() {
+        let paths = vec![write_test_wav(48_000, 480), write_test_wav(44_100, 441)];
+        let (mut a, sink) = session(paths.clone(), true);
+        a.toggle_mute();
+        read(&sink, 480);
+        a.tick();
+        a.tick();
+        assert_eq!(a.current_idx, 1);
+        let p = a.playback.as_ref().unwrap();
+        assert_eq!(p.negotiated().sample_rate, 44_100);
+        assert!(p.is_muted());
+        assert_eq!(p.position_secs(), 0.0);
+        assert!(read(&sink, 441).iter().all(|&x| x == 0));
+        a.shutdown();
+        for p in paths {
+            let _ = fs::remove_file(p);
+        }
     }
 }

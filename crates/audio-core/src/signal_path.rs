@@ -232,10 +232,13 @@ impl SignalPathInfo {
             parts.join(" · ")
         };
 
+        let backend = if p.output_backend.starts_with("WASAPI") {
+            format!("{} ({})", p.output_backend, p.timing_mode.label())
+        } else {
+            p.output_backend.clone()
+        };
         let output_detail = format!(
-            "{} ({}) · {} · {} Hz · {:?} ({}-bit) · Vol: {}",
-            p.output_backend,
-            p.timing_mode.label(),
+            "{backend} · {} · {} Hz · {:?} ({}-bit) · Vol: {}",
             p.output_device_name,
             p.output_sample_rate,
             p.output_container,

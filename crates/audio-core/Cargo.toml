@@ -29,3 +29,6 @@ cc = { workspace = true }
 [dev-dependencies]
 env_logger = { workspace = true }
 crossterm = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+alsa = "0.12.2"

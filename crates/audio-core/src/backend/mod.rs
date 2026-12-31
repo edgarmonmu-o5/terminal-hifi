@@ -28,6 +28,11 @@ pub struct SharedState {
     pub stop: AtomicBool,
     /// Pausa lógica: el hilo de render envía silencio sin detener el reloj del hardware.
     pub paused: AtomicBool,
+    /// Silencio en la salida, incluido el audio ya precargado.
+    pub muted: AtomicBool,
+    /// DoP requiere marcadores válidos incluso en pausa.
+    pub dop: AtomicBool,
+    pub(crate) next_marker_fa: AtomicBool,
     /// El hilo decodificador ya llenó el colchón inicial del ring buffer para arrancar sin underruns.
     pub prefill_ready: AtomicBool,
     /// El hilo decodificador alcanzó el final del archivo y no empujará más muestras.
@@ -36,6 +41,7 @@ pub struct SharedState {
     pub finished: AtomicBool,
     /// Solicitud lock-free de vaciado inmediato del ring buffer (ej. tras un `seek`).
     pub flush_ring: AtomicBool,
+    pub(crate) seeking: AtomicBool,
     /// El hilo de render detectó pérdida/desconexión del dispositivo de hardware (hot-plug).
     pub device_lost: AtomicBool,
     /// El backend reportó dispositivo ocupado de forma transitoria.
@@ -76,6 +82,58 @@ pub struct RenderSource {
     pub fft_tap: Option<Producer<f32>>,
     /// Estado atómico compartido entre hilos.
     pub shared: Arc<SharedState>,
+}
+
+impl RenderSource {
+    /// Entrega bloques sin locks ni asignaciones. El silencio se aplica aquí,
+    /// después del búfer, para cubrir también las muestras previas al comando.
+    pub fn fill(&mut self, dst: &mut [i32], channels: usize) -> usize {
+        assert!(channels > 0 && dst.len().is_multiple_of(channels));
+        let flushing = self.shared.flush_ring.load(Ordering::Acquire);
+        if flushing {
+            let n = self.samples.slots() / channels * channels;
+            if n != 0
+                && let Ok(chunk) = self.samples.read_chunk(n)
+            {
+                chunk.commit_all();
+            }
+            self.shared.flush_ring.store(false, Ordering::Release);
+        }
+        let used = if flushing || self.shared.paused.load(Ordering::Acquire) {
+            0
+        } else {
+            let (got, rest) = self.samples.pop_partial_slice(dst);
+            if !rest.is_empty() && !self.shared.eos.load(Ordering::Acquire) {
+                self.shared.underruns.fetch_add(1, Ordering::Relaxed);
+            }
+            got.len()
+        };
+        let silence_from = if self.shared.muted.load(Ordering::Acquire) {
+            0
+        } else {
+            used
+        };
+        if self.shared.dop.load(Ordering::Relaxed) {
+            // El marcador depende del reloj de salida, incluso después de una pausa o seek.
+            let mut fa = self.shared.next_marker_fa.load(Ordering::Relaxed);
+            for (i, frame) in dst.chunks_exact_mut(channels).enumerate() {
+                let marker = if fa { 0xfa00_0000u32 } else { 0x0500_0000 };
+                for sample in frame {
+                    let bits = if i * channels >= silence_from {
+                        0x0069_6900
+                    } else {
+                        *sample as u32 & 0x00ff_ff00
+                    };
+                    *sample = (marker | bits) as i32;
+                }
+                fa = !fa;
+            }
+            self.shared.next_marker_fa.store(fa, Ordering::Relaxed);
+        } else {
+            dst[silence_from..].fill(0);
+        }
+        used / channels
+    }
 }
 
 /// Parámetros solicitados al abrir un flujo de salida en un backend.
@@ -187,4 +245,34 @@ pub fn default_backend() -> Result<Box<dyn AudioBackend>> {
             "no hay backend de audio implementado para esta plataforma",
         ))
     }
+}
+
+#[test]
+fn dop_silence_replaces_payload_and_keeps_the_carrier_clock() {
+    let (mut tx, samples) = rtrb::RingBuffer::new(8);
+    tx.push_entire_slice(&[0x05123400; 8]).unwrap();
+    let shared = Arc::new(SharedState::new());
+    shared.dop.store(true, Ordering::Release);
+    let mut src = RenderSource {
+        samples,
+        shared: shared.clone(),
+        fft_tap: None,
+        meter: crate::meter_channel().0,
+    };
+    shared.muted.store(true, Ordering::Release);
+    let mut dst = [0; 6];
+    assert_eq!(src.fill(&mut dst, 2), 3);
+    assert_eq!(
+        dst.map(|v| v as u32),
+        [
+            0x05696900, 0x05696900, 0xfa696900, 0xfa696900, 0x05696900, 0x05696900
+        ]
+    );
+    shared.muted.store(false, Ordering::Release);
+    shared.paused.store(true, Ordering::Release);
+    assert_eq!(src.fill(&mut dst[..2], 2), 0);
+    assert_eq!(dst[0] as u32, 0xfa696900);
+    shared.paused.store(false, Ordering::Release);
+    assert_eq!(src.fill(&mut dst[..2], 2), 1);
+    assert_eq!(dst[0], 0x05123400);
 }

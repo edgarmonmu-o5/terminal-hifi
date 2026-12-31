@@ -89,9 +89,9 @@ fn run() -> Result<bool, String> {
                 };
             }
             "--replaygain" => {
-                let val = args
-                    .next()
-                    .ok_or_else(|| "falta el modo para --replaygain (off|track|album)".to_string())?;
+                let val = args.next().ok_or_else(|| {
+                    "falta el modo para --replaygain (off|track|album)".to_string()
+                })?;
                 opts.replay_gain_mode = match val.to_ascii_lowercase().as_str() {
                     "off" => ReplayGainMode::Off,
                     "track" => ReplayGainMode::Track,
@@ -199,20 +199,12 @@ fn run() -> Result<bool, String> {
             None
         };
 
+        opts.upcoming = files[idx + 1..].iter().cloned().collect();
         match player.play_file(&path, &opts) {
             Ok(mut playback) => {
                 if let Some(tags) = analyzed_rg {
                     playback.update_replay_gain_tags(tags);
                 }
-
-                // Precargar la siguiente pista para transición True Gapless.
-                let mut preloaded_idx = if idx + 1 < files.len() {
-                    playback.preload_next(files[idx + 1].clone());
-                    Some(idx + 1)
-                } else {
-                    None
-                };
-
                 print_track_banner(
                     &playback.current_path(),
                     &playback.metadata(),
@@ -221,7 +213,7 @@ fn run() -> Result<bool, String> {
                     false,
                 );
 
-                let mut seen_transitions = playback.gapless_transitions();
+                let mut seen_transitions = 0;
                 let mut last_meter = MeterFrame {
                     rms_db: [METER_FLOOR_DB, METER_FLOOR_DB],
                     peak_db: [METER_FLOOR_DB, METER_FLOOR_DB],
@@ -231,20 +223,12 @@ fn run() -> Result<bool, String> {
                 {
                     let _raw_guard = RawModeGuard::enter(interactive);
 
-                    while !playback.is_finished() && !quit_requested && !skip_track {
-                        // Detectar si `thfi-decode` realizó una transición Gapless real sin cerrar WASAPI.
+                    while !quit_requested && !skip_track {
+                        let finished = playback.is_finished();
                         let cur_transitions = playback.gapless_transitions();
                         if cur_transitions > seen_transitions {
+                            idx += (cur_transitions - seen_transitions) as usize;
                             seen_transitions = cur_transitions;
-                            if let Some(next_i) = preloaded_idx {
-                                idx = next_i;
-                                preloaded_idx = if idx + 1 < files.len() {
-                                    playback.preload_next(files[idx + 1].clone());
-                                    Some(idx + 1)
-                                } else {
-                                    None
-                                };
-                            }
                             print!("\r\n");
                             print_track_banner(
                                 &playback.current_path(),
@@ -255,6 +239,9 @@ fn run() -> Result<bool, String> {
                             );
                         }
 
+                        if finished {
+                            break;
+                        }
                         if interactive {
                             while event::poll(Duration::from_millis(0)).unwrap_or(false) {
                                 if let Ok(Event::Key(key)) = event::read()
@@ -273,9 +260,7 @@ fn run() -> Result<bool, String> {
                                         KeyCode::Char('n') | KeyCode::Char('N') => {
                                             skip_track = true;
                                         }
-                                        KeyCode::Char('q')
-                                        | KeyCode::Char('Q')
-                                        | KeyCode::Esc => {
+                                        KeyCode::Char('q') | KeyCode::Char('Q') | KeyCode::Esc => {
                                             quit_requested = true;
                                         }
                                         KeyCode::Char('c')
@@ -339,14 +324,16 @@ fn run() -> Result<bool, String> {
                     eprintln!("Error durante la reproducción: {err}");
                     all_ok = false;
                 } else if lost {
-                    eprintln!("Aviso: el dispositivo de salida se desconectó durante la reproducción.");
+                    eprintln!(
+                        "Aviso: el dispositivo de salida se desconectó durante la reproducción."
+                    );
                     all_ok = false;
                 } else {
                     println!("Finalizado — underruns: {underruns}");
                 }
 
                 if pending_switch.is_some() {
-                    println!("Cambio de frecuencia detectado: reabriendo WASAPI Exclusivo...");
+                    println!("Cambio de frecuencia detectado: reabriendo la salida...");
                 }
             }
             Err(err) => {
@@ -370,7 +357,7 @@ fn print_track_banner(
 ) {
     if is_gapless_continuation {
         println!(
-            "--- Transición True Gapless (sin reabrir WASAPI Exclusivo): {} ---",
+            "--- Transición True Gapless (sin reabrir el dispositivo): {} ---",
             path.display()
         );
     }
@@ -399,8 +386,8 @@ fn print_track_banner(
         println!("Detalles:  {}", extras.join(" · "));
     }
     println!(
-        "WASAPI Exclusivo ({}): {} Hz / {:?} (válidos {} bits) — bit-perfect: {} — buffer {} frames [{}]",
-        sp.timing_mode.label(),
+        "{}: {} Hz / {:?} (válidos {} bits) — bit-perfect: {} — buffer {} frames [{}]",
+        sp.output_backend,
         sp.output_sample_rate,
         sp.output_container,
         sp.output_container.valid_bits(),

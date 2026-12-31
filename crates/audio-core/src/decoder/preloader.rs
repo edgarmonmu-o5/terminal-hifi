@@ -49,18 +49,18 @@ impl DualSourcePreloader {
     /// Inicia la apertura y pre-decodificación de `path` en un hilo de fondo `thfi-preload`.
     pub fn preload_async(&mut self, path: PathBuf, dsd_mode: DsdOutputMode) {
         self.target_path = Some(path.clone());
+        // Cada petición tiene su propio buzón. Un hilo anterior que termine tarde
+        // no puede sustituir la siguiente pista de una cola nueva.
+        self.slot = Arc::new(Mutex::new(None));
         let slot = Arc::clone(&self.slot);
-        if let Ok(mut guard) = slot.lock() {
-            *guard = None;
-        }
 
         let _ = thread::Builder::new()
             .name("thfi-preload".into())
             .spawn(move || {
                 let outcome = (|| -> std::result::Result<PreloadedTrack, String> {
                     let metadata = read_metadata(&path);
-                    let mut decoder = open_decoder_with_dsd_mode(&path, dsd_mode)
-                        .map_err(|e| e.to_string())?;
+                    let mut decoder =
+                        open_decoder_with_dsd_mode(&path, dsd_mode).map_err(|e| e.to_string())?;
                     let mut initial_pcm = Vec::with_capacity(PRELOAD_TARGET_SAMPLES);
                     let mut packet_buf = Vec::with_capacity(4_096);
                     while initial_pcm.len() < PRELOAD_TARGET_SAMPLES {
@@ -144,7 +144,8 @@ pub fn blend_soft_crossfade_i32(tail: &[i32], head: &mut [i32], channels: usize)
             let mixed = f64::from(tail[base + c]) * fade_out + f64::from(head[base + c]) * fade_in;
             head[base + c] = mixed
                 .round()
-                .clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32;
+                .clamp(f64::from(i32::MIN), f64::from(i32::MAX))
+                as i32;
         }
     }
 }

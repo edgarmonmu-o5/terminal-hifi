@@ -35,6 +35,9 @@ impl Default for CoverState {
 }
 
 impl CoverState {
+    pub fn image(&self) -> Option<&RgbImage> {
+        self.thumbnail.as_ref()
+    }
     /// Crea un estado vacío listo para solicitar portadas en segundo plano.
     pub fn new() -> Self {
         Self {
@@ -148,7 +151,11 @@ fn boost_channel(v: u8) -> u8 {
 
 #[inline]
 fn boost_rgb(p: [u8; 3]) -> [u8; 3] {
-    [boost_channel(p[0]), boost_channel(p[1]), boost_channel(p[2])]
+    [
+        boost_channel(p[0]),
+        boost_channel(p[1]),
+        boost_channel(p[2]),
+    ]
 }
 
 #[inline]
@@ -205,8 +212,7 @@ fn render_color_hd(img: &RgbImage, avail_cols: usize, avail_rows: usize) -> Vec<
             // Candidato 1: mitad superior / mitad inferior (`▀`).
             let top = avg_rgb(tl, tr);
             let bot = avg_rgb(bl, br);
-            let err_h =
-                dist_sq(tl, top) + dist_sq(tr, top) + dist_sq(bl, bot) + dist_sq(br, bot);
+            let err_h = dist_sq(tl, top) + dist_sq(tr, top) + dist_sq(bl, bot) + dist_sq(br, bot);
 
             // Candidato 2: mitad izquierda / mitad derecha (`▌`) para bordes verticales nítidos.
             let left = avg_rgb(tl, bl);
