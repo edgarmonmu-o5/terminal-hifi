@@ -11,8 +11,41 @@ use player_tui::browser::{BrowserEntryKind, BrowserInputMode};
 
 /// Dibuja la pantalla completa de **Terminal Hi-Fi** (portada, metadatos, transporte,
 /// vúmetros y espectro FFT con gradiente suave continuo, ruta de señal y explorador).
-pub fn draw(frame: &mut Frame, app: &mut App) {
+pub fn draw(frame: &mut Frame, app: &mut App) -> Option<Rect> {
+    let mut overlay = None;
     let area = frame.area();
+    if app.library.open {
+        let l = &app.library;
+        let mut lines = vec![
+            Line::styled(
+                format!(" Buscar o :comando  {}▏", l.query),
+                Style::default().fg(Color::LightCyan),
+            ),
+            Line::from(format!(" {}", l.message.lines().next().unwrap_or(""))),
+        ];
+        for (i, label) in l.rows(area.height.saturating_sub(6) as usize) {
+            lines.push(Line::styled(
+                format!(" {} {label}", if i == l.selected { "▶" } else { " " }),
+                if i == l.selected {
+                    Style::default().fg(Color::Black).bg(Color::LightCyan)
+                } else {
+                    Style::default()
+                },
+            ));
+        }
+        lines.push(Line::from(
+            " ↑↓ Elegir · Enter Abrir · :root ruta · :help · Esc Volver",
+        ));
+        frame.render_widget(
+            Paragraph::new(lines).block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .title(" Biblioteca · carpetas y listas "),
+            ),
+            area,
+        );
+        return None;
+    }
     let top_height: u16 = if area.height >= 38 { 18 } else { 14 };
 
     let rows = Layout::default()
@@ -37,7 +70,11 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
             .constraints([Constraint::Length(cover_width), Constraint::Min(32)])
             .split(rows[0]);
 
-        draw_cover_art(frame, app, top_cols[0]);
+        let r = top_cols[0];
+        if !app.eq_open && !app.browser.is_open() && r.height > 4 {
+            overlay = Some(Rect::new(r.x + 1, r.y + 1, r.width - 2, r.height - 2));
+        }
+        draw_cover_art(frame, app, r);
         draw_center_deck(frame, app, top_cols[1], meta_height);
     } else {
         draw_center_deck(frame, app, rows[0], meta_height);
@@ -67,6 +104,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     if app.browser.is_open() {
         draw_browser_modal(frame, app, area);
     }
+    overlay
 }
 
 fn draw_center_deck(frame: &mut Frame, app: &App, area: Rect, meta_height: u16) {
@@ -609,14 +647,18 @@ fn draw_footer(frame: &mut Frame, app: &App, area: Rect) {
         ));
     }
     status_spans.push(Span::styled(
-        app.status_message.clone(),
+        if app.library.line.is_empty() {
+            app.status_message.clone()
+        } else {
+            app.library.line.clone()
+        },
         Style::default().fg(Color::White),
     ));
 
     let lines = vec![
         Line::from(status_spans),
         Line::from(Span::styled(
-            " [Espacio] Pausa · [o] Abrir · [e] EQ · [↑/↓/Enter] Cola · [←/→] ±5s · [n/p] Sig/Ant · [+/-] Vol · [m] Mute · [b] Bit-Perfect · [r] RG · [t] Poll · [a] RG EBU · [q] Salir",
+            " [F2] Biblioteca · [Espacio] Pausa · [o] Abrir · [e] EQ · [↑/↓/Enter] Cola · [←/→] ±5s · [n/p] Sig/Ant · [+/-] Vol · [m] Mute · [b] Bit-Perfect · [r] RG · [t] Poll · [a] RG EBU · [q] Salir",
             Style::default().fg(Color::DarkGray),
         )),
     ];
@@ -868,12 +910,13 @@ fn draw_eq(frame: &mut Frame, app: &App, area: Rect) {
         };
         let mut bar = String::new();
         if width >= 48 {
-            for pos in -12..=12 {
-                bar.push(if pos == db {
+            for i in -12..=12 {
+                let pos = f64::from(i);
+                bar.push(if pos == db.round() {
                     '●'
-                } else if pos == 0 {
+                } else if pos == 0. {
                     '│'
-                } else if pos > db.min(0) && pos < db.max(0) {
+                } else if pos > db.min(0.) && pos < db.max(0.) {
                     '━'
                 } else {
                     '─'
@@ -886,7 +929,7 @@ fn draw_eq(frame: &mut Frame, app: &App, area: Rect) {
             Style::default().fg(col),
         )));
     }
-    lines.push(Line::from(" ←/→ Banda   ↑/↓ ±1 dB"));
+    lines.push(Line::from(" ←/→ Banda   ↑/↓ ±0.5 dB"));
     lines.push(Line::from(" X Activar/apagar   0 Plano"));
     lines.push(Line::from(" E/Esc Cerrar"));
     frame.render_widget(Paragraph::new(lines).block(block), r);

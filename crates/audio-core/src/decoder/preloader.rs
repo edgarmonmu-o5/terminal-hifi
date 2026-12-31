@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use crate::decoder::{Decoder, DsdOutputMode, open_decoder_with_dsd_mode};
 use crate::error::{AudioError, Result};
-use crate::metadata::{TrackMetadata, read_metadata};
+use crate::metadata::TrackMetadata;
+use crate::{Decoder, DsdOutputMode, Source};
 
 const PRELOAD_TARGET_SAMPLES: usize = 16_384;
 
@@ -16,6 +16,7 @@ const PRELOAD_TARGET_SAMPLES: usize = 16_384;
 pub struct PreloadedTrack {
     /// Ruta del archivo precargado.
     pub path: PathBuf,
+    pub source: Source,
     /// Decodificador listo para continuar leyendo tras `initial_pcm`.
     pub decoder: Box<dyn Decoder>,
     /// Metadatos y etiquetas ReplayGain leídos en segundo plano.
@@ -28,7 +29,7 @@ pub struct PreloadedTrack {
 /// Nunca se toca desde el hilo de tiempo real `thfi-render`.
 pub struct DualSourcePreloader {
     slot: Arc<Mutex<Option<std::result::Result<PreloadedTrack, String>>>>,
-    target_path: Option<PathBuf>,
+    target_path: Option<Source>,
 }
 
 impl Default for DualSourcePreloader {
@@ -47,8 +48,10 @@ impl DualSourcePreloader {
     }
 
     /// Inicia la apertura y pre-decodificación de `path` en un hilo de fondo `thfi-preload`.
-    pub fn preload_async(&mut self, path: PathBuf, dsd_mode: DsdOutputMode) {
-        self.target_path = Some(path.clone());
+    pub fn preload_async(&mut self, source: impl Into<Source>, dsd_mode: DsdOutputMode) {
+        let source = source.into();
+        let path = source.path.clone();
+        self.target_path = Some(source.clone());
         // Cada petición tiene su propio buzón. Un hilo anterior que termine tarde
         // no puede sustituir la siguiente pista de una cola nueva.
         self.slot = Arc::new(Mutex::new(None));
@@ -58,9 +61,8 @@ impl DualSourcePreloader {
             .name("thfi-preload".into())
             .spawn(move || {
                 let outcome = (|| -> std::result::Result<PreloadedTrack, String> {
-                    let metadata = read_metadata(&path);
-                    let mut decoder =
-                        open_decoder_with_dsd_mode(&path, dsd_mode).map_err(|e| e.to_string())?;
+                    let metadata = source.metadata();
+                    let mut decoder = source.open(dsd_mode).map_err(|e| e.to_string())?;
                     let mut initial_pcm = Vec::with_capacity(PRELOAD_TARGET_SAMPLES);
                     let mut packet_buf = Vec::with_capacity(4_096);
                     while initial_pcm.len() < PRELOAD_TARGET_SAMPLES {
@@ -71,6 +73,7 @@ impl DualSourcePreloader {
                         }
                     }
                     Ok(PreloadedTrack {
+                        source,
                         path,
                         decoder,
                         metadata,
@@ -94,7 +97,10 @@ impl DualSourcePreloader {
 
     /// Ruta actualmente objetivo de precarga, si hay alguna.
     pub fn target_path(&self) -> Option<&Path> {
-        self.target_path.as_deref()
+        self.target_path.as_ref().map(|s| s.path.as_path())
+    }
+    pub fn target(&self) -> Option<&Source> {
+        self.target_path.as_ref()
     }
 
     /// Consume la pista precargada si ya terminó o la abre síncronamente si aún estaba en curso.
@@ -102,7 +108,7 @@ impl DualSourcePreloader {
         &mut self,
         dsd_mode: DsdOutputMode,
     ) -> Result<Option<PreloadedTrack>> {
-        let Some(path) = self.target_path.take() else {
+        let Some(source) = self.target_path.take() else {
             return Ok(None);
         };
 
@@ -112,10 +118,11 @@ impl DualSourcePreloader {
             return res.map(Some).map_err(AudioError::Decode);
         }
 
-        let metadata = read_metadata(&path);
-        let decoder = open_decoder_with_dsd_mode(&path, dsd_mode)?;
+        let metadata = source.metadata();
+        let decoder = source.open(dsd_mode)?;
         Ok(Some(PreloadedTrack {
-            path,
+            path: source.path.clone(),
+            source,
             decoder,
             metadata,
             initial_pcm: Vec::new(),

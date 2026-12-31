@@ -92,6 +92,8 @@ pub struct SignalPathParams {
     pub replay_gain_active: bool,
     pub applied_gain_db: f32,
     pub equalizer_active: bool,
+    pub settings: crate::equalizer::Settings,
+    pub fir: bool,
     pub software_volume_active: bool,
     pub tpdf_dither_active: bool,
     pub output_backend: String,
@@ -180,7 +182,20 @@ impl SignalPathInfo {
             )
         };
 
-        let decoder_detail = if p.is_dop {
+        let decoder_detail = if matches!(
+            p.source_codec.as_str(),
+            "Opus" | "WavPack" | "DST" | "WavPack DSD"
+        ) {
+            format!(
+                "{} → PCM · {} Hz",
+                if p.source_codec == "WavPack DSD" {
+                    "wvunpack"
+                } else {
+                    "FFmpeg"
+                },
+                p.source_sample_rate
+            )
+        } else if p.is_dop {
             format!(
                 "{} DoP v1.1 (0x05/0xFA) · portadora {} Hz / 24-bit",
                 p.source_container, p.source_sample_rate
@@ -210,7 +225,7 @@ impl SignalPathInfo {
         } else {
             let mut parts = Vec::new();
             if p.dsd_to_pcm_active {
-                parts.push("Decimador FIR DSD→PCM".to_string());
+                parts.push("DSD→PCM".to_string());
             }
             if p.resampler_active {
                 parts.push(format!(
@@ -222,7 +237,27 @@ impl SignalPathInfo {
                 parts.push(format!("ReplayGain {:+.1} dB", p.applied_gain_db));
             }
             if p.equalizer_active {
-                parts.push("EQ 15 bandas".to_string());
+                let s = p.settings;
+                if p.fir {
+                    parts.push("FIR WAV".into());
+                }
+                if s.enabled {
+                    if s.preamp != 0. {
+                        parts.push(format!("Preamp {:+.1} dB", s.preamp));
+                    }
+                    if s.db.iter().any(|x| *x != 0.) {
+                        parts.push(format!("EQ 15 Q {:.2}", s.q));
+                    }
+                    if s.filters.iter().any(|f| f.db != 0.) {
+                        parts.push("PEQ".into());
+                    }
+                    if s.crossfeed != 0. {
+                        parts.push(format!("Crossfeed {:.0}%", s.crossfeed * 100.));
+                    }
+                    if s.balance != 0. {
+                        parts.push(format!("Balance {:+.0}%", s.balance * 100.));
+                    }
+                }
             }
             if p.software_volume_active {
                 parts.push("Volumen 64-bit".to_string());
@@ -241,6 +276,11 @@ impl SignalPathInfo {
             format!("{} ({})", p.output_backend, p.timing_mode.label())
         } else {
             p.output_backend.clone()
+        };
+        let backend = if p.exclusive_mode {
+            backend
+        } else {
+            format!("{backend} · Compartida / NO Bit-Perfect")
         };
         let output_detail = format!(
             "{backend} · {} · {} Hz · {:?} ({}-bit) · Vol: {}",
@@ -324,6 +364,8 @@ mod tests {
             replay_gain_active: false,
             applied_gain_db: 0.0,
             equalizer_active: false,
+            settings: Default::default(),
+            fir: false,
             software_volume_active: false,
             tpdf_dither_active: false,
             output_backend: "WASAPI Exclusivo".into(),
@@ -354,6 +396,8 @@ mod tests {
             replay_gain_active: true,
             applied_gain_db: -4.5,
             equalizer_active: false,
+            settings: Default::default(),
+            fir: false,
             software_volume_active: false,
             tpdf_dither_active: true,
             output_backend: "WASAPI Exclusivo".into(),

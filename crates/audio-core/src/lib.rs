@@ -14,13 +14,16 @@ pub mod decoder;
 pub mod dsp;
 pub mod equalizer;
 pub mod error;
+mod fir;
 pub mod format;
 pub mod metadata;
 pub mod meter;
 pub mod player;
 pub mod replaygain;
 pub mod resampler;
+pub mod segment;
 pub mod signal_path;
+pub use segment::Source;
 pub mod spectrum;
 
 pub use backend::{
@@ -58,3 +61,19 @@ pub use spectrum::{
 
 #[cfg(feature = "rt-alloc-check")]
 pub use assert_no_alloc::AllocDisabler;
+
+#[cfg(feature = "rt-alloc-check")]
+#[global_allocator]
+static CHECK_RT: AllocDisabler = AllocDisabler;
+
+#[inline]
+pub fn render_checked<T>(f: impl FnOnce() -> T) -> T {
+    #[cfg(feature = "rt-alloc-check")]
+    {
+        assert_no_alloc::assert_no_alloc(f)
+    }
+    #[cfg(not(feature = "rt-alloc-check"))]
+    {
+        f()
+    }
+}

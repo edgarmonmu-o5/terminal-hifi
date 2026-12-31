@@ -195,6 +195,58 @@ fn layout(ui: &mut Window, dc: HDC, w: i32, h: i32) {
     let width = split - 56;
     let right = w - split - 28;
     c.shape(rect(0, 0, w, h), BG, 0);
+    if a.library.open {
+        let l = &a.library;
+        c.label(rect(30, 12, 290, 45), "Biblioteca", 24, TEXT, false);
+        c.button(
+            rect(w - 165, 16, 135, 38),
+            Action::Library,
+            "Cerrar  ·  Esc",
+            false,
+        );
+        c.shape(rect(30, 72, w - 60, 44), PANEL, 12);
+        c.label(
+            rect(45, 72, w - 100, 44),
+            &format!("Buscar o :comando    {}▏", l.query),
+            17,
+            MINT,
+            false,
+        );
+        c.label(
+            rect(33, 117, w - 66, 36),
+            l.message.lines().next().unwrap_or(""),
+            15,
+            DIM,
+            false,
+        );
+        for (j, (i, label)) in l
+            .rows((h - 194).max(0) as usize / 36)
+            .into_iter()
+            .enumerate()
+        {
+            let r = rect(30, 155 + j as i32 * 36, w - 60, 34);
+            if l.selected == i || c.hover == Some(Action::Pick(i)) {
+                c.shape(r, FOCUS, 8);
+            }
+            c.label(
+                rect(42, r.top, w - 80, 34),
+                &label,
+                15,
+                if i == l.selected { MINT } else { TEXT },
+                false,
+            );
+            c.buttons.push((r, Action::Pick(i)));
+        }
+        c.label(rect(30,h-39,w-60,34),"↑ ↓  Seleccionar     ·     Enter  Reproducir     ·     :root ruta     ·     :help     ·     Esc  Volver",14,DIM,false);
+        return;
+    }
+    c.button(
+        rect(w - 585, 18, 114, 38),
+        Action::Library,
+        "Biblioteca",
+        false,
+    );
+
     for (i, d) in [14, 28, 20, 10].into_iter().enumerate() {
         c.shape(rect(x + i as i32 * 7, 37 - d / 2, 4, d), MINT, 4);
     }
@@ -419,7 +471,11 @@ fn layout(ui: &mut Window, dc: HDC, w: i32, h: i32) {
     c.label(rect(x, h - 51, width, 40), &device, 14, MINT, false);
     c.label(
         rect(split, h - 51, right, 40),
-        &a.status_message,
+        if a.library.line.is_empty() {
+            &a.status_message
+        } else {
+            &a.library.line
+        },
         14,
         DIM,
         false,
@@ -469,7 +525,7 @@ fn draw_equalizer(c: &mut Canvas<'_>, a: &App, w: i32, base: i32) {
         let width = left + span * (i as i32 + 1) / 15 - x;
         let center = x + width / 2;
         let db = a.opts.equalizer.db[i];
-        let y = top + ((12 - i32::from(db)) * (bottom - top) + 12) / 24;
+        let y = top + ((12. - db) * (bottom - top) as f64 / 24.).round() as i32;
         let focus = c.hover == Some(Action::Band(i)) || a.eq_band == i;
         let color = if focus { TEXT } else { accent };
         if focus {

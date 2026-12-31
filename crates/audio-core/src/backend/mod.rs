@@ -7,6 +7,8 @@
 
 #[cfg(target_os = "linux")]
 pub mod alsa;
+#[cfg(feature = "asio")]
+pub mod asio;
 #[cfg(windows)]
 pub mod wasapi;
 
@@ -41,6 +43,8 @@ pub struct SharedState {
     pub finished: AtomicBool,
     /// Solicitud lock-free de vaciado inmediato del ring buffer (ej. tras un `seek`).
     pub flush_ring: AtomicBool,
+    pub(crate) discard_at: AtomicU64,
+    pub(crate) discard_frames: AtomicU64,
     pub(crate) seeking: AtomicBool,
     /// El hilo de render detectó pérdida/desconexión del dispositivo de hardware (hot-plug).
     pub device_lost: AtomicBool,
@@ -97,16 +101,40 @@ impl RenderSource {
             {
                 chunk.commit_all();
             }
+            self.shared.discard_frames.store(0, Ordering::Release);
             self.shared.flush_ring.store(false, Ordering::Release);
         }
         let used = if flushing || self.shared.paused.load(Ordering::Acquire) {
             0
         } else {
-            let (got, rest) = self.samples.pop_partial_slice(dst);
+            let skip = self.shared.discard_frames.load(Ordering::Acquire);
+            let offset = if skip > 0 {
+                let left = self
+                    .shared
+                    .discard_at
+                    .load(Ordering::Relaxed)
+                    .saturating_sub(self.shared.frames_played.load(Ordering::Acquire));
+                let count = (left as usize).min(dst.len() / channels) * channels;
+                let (got, _) = self.samples.pop_partial_slice(&mut dst[..count]);
+                let done = got.len();
+                if done / channels == left as usize {
+                    let n = (skip as usize).min(self.samples.slots() / channels);
+                    if let Ok(chunk) = self.samples.read_chunk(n * channels) {
+                        chunk.commit_all();
+                        self.shared
+                            .discard_frames
+                            .fetch_sub(n as u64, Ordering::AcqRel);
+                    }
+                }
+                done
+            } else {
+                0
+            };
+            let (got, rest) = self.samples.pop_partial_slice(&mut dst[offset..]);
             if !rest.is_empty() && !self.shared.eos.load(Ordering::Acquire) {
                 self.shared.underruns.fetch_add(1, Ordering::Relaxed);
             }
-            got.len()
+            offset + got.len()
         };
         let silence_from = if self.shared.muted.load(Ordering::Acquire) {
             0

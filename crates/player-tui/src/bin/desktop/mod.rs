@@ -1,7 +1,7 @@
 //! Ventana Win32. Toda la reproducción se delega al mismo App que usa la terminal.
 mod paint;
 
-use audio_core::{PlaybackOptions, Player};
+use audio_core::Player;
 use player_tui::{app::App, browser::collect_audio_files};
 use std::{
     cell::RefCell,
@@ -27,6 +27,8 @@ use windows_sys::{
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Action {
+    Library,
+    Pick(usize),
     Open,
     Append,
     Previous,
@@ -121,6 +123,17 @@ impl Window {
         let prev = self.app.current_idx;
         let a = &mut self.app;
         match action {
+            Action::Library => {
+                if a.library.open {
+                    a.library.open = false;
+                } else {
+                    a.open_library()
+                }
+            }
+            Action::Pick(i) => {
+                a.library.selected = i;
+                a.submit();
+            }
             Action::Eq => a.eq_open = !a.eq_open,
             Action::EqToggle => a.toggle_eq(),
             Action::EqReset => a.reset_eq(),
@@ -161,10 +174,13 @@ pub fn report(message: &str) {
 }
 pub fn run() -> Result<(), String> {
     let player = Player::with_default_backend().map_err(|e| e.to_string())?;
-    let paths = std::env::args_os().skip(1).map(PathBuf::from).collect();
-    let mut app = App::new(player, PlaybackOptions::default(), paths);
+    let paths: Vec<_> = std::env::args_os().skip(1).map(PathBuf::from).collect();
+    let restore = paths.is_empty();
+    let cfg = player_tui::config::Config::read().map_err(|e| e.to_string())?;
+    let mut app = App::new(player, cfg.options(), paths);
+    app.attach(cfg, restore).map_err(|e| e.to_string())?;
     if !app.queue.is_empty() {
-        app.start_track(0);
+        app.start_track(app.current_idx);
     } else {
         app.status_message = "Abre archivos o arrastra una carpeta a la ventana".into();
     }
@@ -211,6 +227,7 @@ pub fn run() -> Result<(), String> {
             return Err(std::io::Error::last_os_error().to_string());
         }
         DragAcceptFiles(hwnd, 1);
+        with_window(|ui| ui.app.attach_system(Some(hwnd)));
         if SetTimer(hwnd, 1, 33, None) == 0 {
             return Err("No se pudo iniciar la actualización de pantalla".into());
         }
@@ -234,7 +251,7 @@ fn browse(hwnd: HWND, append: bool) {
         lStructSize: size_of::<OPENFILENAMEW>() as u32,
         hwndOwner: hwnd,
         lpstrFilter: w!(
-            "Audio\0*.flac;*.wav;*.wave;*.mp3;*.m4a;*.mp4;*.alac;*.aac;*.ogg;*.oga;*.aif;*.aiff;*.dsf;*.dff\0Todos\0*.*\0"
+            "Audio\0*.flac;*.wav;*.wave;*.mp3;*.m4a;*.mp4;*.alac;*.aac;*.ogg;*.oga;*.aif;*.aiff;*.dsf;*.dff;*.opus;*.wv\0Todos\0*.*\0"
         ),
         lpstrFile: data.as_mut_ptr(),
         nMaxFile: data.len() as u32,
@@ -299,7 +316,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                     if let Some((i, r)) = ui.drag {
                         let pct = (y - r.top) as f64 / (r.bottom - r.top - 1).max(1) as f64;
                         ui.app
-                            .set_band(i, (12. - 24. * pct.clamp(0., 1.)).round() as i8);
+                            .set_band(i, (24. - 48. * pct.clamp(0., 1.)).round() / 2.);
                         if msg == WM_LBUTTONUP {
                             ui.drag = None;
                             ReleaseCapture();
@@ -326,6 +343,12 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 }
             }
             WM_MOUSEWHEEL => with_window(|ui| {
+                if ui.app.library.open {
+                    ui.app
+                        .library
+                        .move_by(if (wp >> 16) as i16 > 0 { -3 } else { 3 });
+                    return;
+                }
                 if ui.app.eq_open {
                     if let Some(Action::Band(i)) = ui.hover {
                         ui.app.eq_band = i;
@@ -354,7 +377,36 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 DragFinish(drop);
                 with_window(|ui| ui.import(files, false));
             }
+            WM_CHAR => with_window(|ui| {
+                if ui.app.library.open
+                    && let Some(c) = char::from_u32(wp as u32)
+                {
+                    ui.app.library.type_char(c);
+                }
+            }),
             WM_KEYDOWN => {
+                let mut handled = false;
+                with_window(|ui| {
+                    if ui.app.library.open {
+                        handled = true;
+                        match wp {
+                            0x1b => ui.app.library.open = false,
+                            0x0d => ui.app.submit(),
+                            0x26 => ui.app.library.move_by(-1),
+                            0x28 => ui.app.library.move_by(1),
+                            0x21 => ui.app.library.move_by(-10),
+                            0x22 => ui.app.library.move_by(10),
+                            _ => {}
+                        }
+                    } else if wp == 0x71 {
+                        ui.app.open_library();
+                        handled = true;
+                    }
+                });
+                if handled {
+                    return 0;
+                }
+
                 if wp == 0x4f {
                     browse(hwnd, false);
                 } else {
