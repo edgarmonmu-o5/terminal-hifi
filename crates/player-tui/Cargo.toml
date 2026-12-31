@@ -1,0 +1,16 @@
+[package]
+name = "player-tui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "terminal-hifi"
+path = "src/main.rs"
+
+[dependencies]
+audio-core = { workspace = true }
+ratatui = { workspace = true }
+crossterm = { workspace = true }
+image = { workspace = true }

@@ -1,0 +1,190 @@
+//! Abstracción de backends de salida de audio y estado compartido lock-free.
+//!
+//! # Invariante del ring buffer
+//! Tanto el productor (hilo de decodificación) como el consumidor (hilo de render)
+//! deben leer y escribir **siempre en múltiplos exactos de `channels` muestras** (`i32`),
+//! de modo que la alineación de canales intercalados jamás se desfase entre bloques.
+
+#[cfg(target_os = "linux")]
+pub mod alsa;
+#[cfg(windows)]
+pub mod wasapi;
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+use rtrb::{Consumer, Producer};
+
+use crate::error::Result;
+use crate::format::{NegotiatedFormat, StreamFormat};
+use crate::meter::MeterFrame;
+use crate::signal_path::WasapiTimingMode;
+
+/// Estado compartido exclusivamente mediante operaciones atómicas entre el hilo de control,
+/// el hilo decodificador y el hilo de salida en tiempo real.
+#[derive(Debug, Default)]
+pub struct SharedState {
+    /// Señal de parada inmediata solicitada por el usuario o por error.
+    pub stop: AtomicBool,
+    /// Pausa lógica: el hilo de render envía silencio sin detener el reloj del hardware.
+    pub paused: AtomicBool,
+    /// El hilo decodificador ya llenó el colchón inicial del ring buffer para arrancar sin underruns.
+    pub prefill_ready: AtomicBool,
+    /// El hilo decodificador alcanzó el final del archivo y no empujará más muestras.
+    pub eos: AtomicBool,
+    /// El hilo de render drenó el buffer del dispositivo tras `eos` o finalizó su ejecución.
+    pub finished: AtomicBool,
+    /// Solicitud lock-free de vaciado inmediato del ring buffer (ej. tras un `seek`).
+    pub flush_ring: AtomicBool,
+    /// El hilo de render detectó pérdida/desconexión del dispositivo de hardware (hot-plug).
+    pub device_lost: AtomicBool,
+    /// El backend reportó dispositivo ocupado de forma transitoria.
+    pub device_busy: AtomicBool,
+    /// Total acumulado de frames entregados al dispositivo desde `base_position_secs`.
+    pub frames_played: AtomicU64,
+    /// Número de bloques en los que el ring buffer se quedó vacío antes de `eos`.
+    pub underruns: AtomicU64,
+    /// Posición base en segundos (`f64::to_bits`) tras un `seek` o transición gapless.
+    pub base_position_bits: AtomicU64,
+}
+
+impl SharedState {
+    /// Crea un nuevo estado compartido inicializado a cero / falso.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Establece la posición base en segundos (atómico, sin locks).
+    pub fn set_base_position_secs(&self, secs: f64) {
+        self.base_position_bits
+            .store(secs.max(0.0).to_bits(), Ordering::Release);
+    }
+
+    /// Lee la posición base actual en segundos.
+    pub fn base_position_secs(&self) -> f64 {
+        f64::from_bits(self.base_position_bits.load(Ordering::Acquire))
+    }
+}
+
+/// Extremos lock-free entregados al hilo de salida de audio al abrir un flujo.
+pub struct RenderSource {
+    /// Consumidor SPSC de muestras canónicas `i32` intercaladas (en múltiplos de `channels`).
+    pub samples: Consumer<i32>,
+    /// Productor SPSC de instantáneas de vúmetro calculadas en el hilo de render.
+    pub meter: Producer<MeterFrame>,
+    /// Tap SPSC mono opcional para el analizador de espectro FFT (64 bandas).
+    pub fft_tap: Option<Producer<f32>>,
+    /// Estado atómico compartido entre hilos.
+    pub shared: Arc<SharedState>,
+}
+
+/// Parámetros solicitados al abrir un flujo de salida en un backend.
+#[derive(Clone, Debug)]
+pub struct StreamRequest {
+    /// `device_id` exacto o subcadena opcional del nombre del dispositivo (`None` = predeterminado).
+    pub device: Option<String>,
+    /// Formato lógico del flujo de entrada.
+    pub format: StreamFormat,
+    /// Duración deseada del buffer del dispositivo en milisegundos (por defecto 20 ms).
+    pub buffer_ms: u32,
+    /// Modo de temporización WASAPI Exclusivo (`Events` o `Polling`).
+    pub timing_mode: WasapiTimingMode,
+    /// Permite negociar una frecuencia alternativa exclusiva si el DAC rechaza la original
+    /// (solo usado cuando el usuario habilita modo DSP o fallback de remuestreo).
+    pub allow_rate_fallback: bool,
+}
+
+impl StreamRequest {
+    /// Crea una solicitud con el dispositivo por defecto, 20 ms, `Events` y sin fallback de frecuencia.
+    pub fn new(format: StreamFormat) -> Self {
+        Self {
+            device: None,
+            format,
+            buffer_ms: 20,
+            timing_mode: WasapiTimingMode::Events,
+            allow_rate_fallback: false,
+        }
+    }
+}
+
+/// Descripción de un dispositivo de salida de audio disponible en el sistema.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DeviceInfo {
+    /// Identificador estable del dispositivo según el sistema operativo.
+    pub id: String,
+    /// Nombre legible para el usuario.
+    pub name: String,
+    /// `true` si corresponde al dispositivo de salida predeterminado.
+    pub is_default: bool,
+}
+
+/// Contrato que debe implementar cada backend de salida (WASAPI, ALSA, etc.).
+pub trait AudioBackend: Send {
+    /// Nombre descriptivo del backend.
+    fn name(&self) -> &'static str;
+
+    /// Lista los dispositivos de reproducción disponibles.
+    fn list_devices(&self) -> Result<Vec<DeviceInfo>>;
+
+    /// Abre un flujo de salida exclusivo/directo al hardware para el formato solicitado.
+    fn open(&mut self, req: &StreamRequest, src: RenderSource) -> Result<Box<dyn OutputStream>>;
+}
+
+/// Flujo de salida activo gestionado por el backend.
+pub trait OutputStream: Send {
+    /// Formato efectivamente negociado con el dispositivo de hardware.
+    fn negotiated(&self) -> &NegotiatedFormat;
+
+    /// Indica si la reproducción terminó de forma natural o fue detenida.
+    fn is_finished(&self) -> bool;
+
+    /// Consulta el volumen físico actual del DAC (`[0.0, 1.0]`) si lo soporta.
+    fn hardware_volume(&self) -> Option<f32> {
+        None
+    }
+
+    /// Ajusta el volumen físico del DAC (`[0.0, 1.0]`) sin alterar los samples PCM.
+    /// Devuelve `Ok(true)` si el DAC aplicó el volumen por hardware.
+    fn set_hardware_volume(&self, _scalar: f32) -> Result<bool> {
+        Ok(false)
+    }
+
+    /// Detiene el flujo y espera de forma ordenada a que finalice el hilo de salida.
+    fn stop(self: Box<Self>) -> Result<()>;
+}
+
+/// Guardia RAII de planificación multimedia/QoS para el hilo decodificador (`thfi-decode`).
+///
+/// En Windows registra el hilo en MMCSS `"Audio"` y desactiva el estrangulamiento `EcoQoS`
+/// (`ThreadPowerThrottling`) para que la decodificación DSD/DSP no sufra caídas en modo
+/// Ahorro de Energía, manteniendo prioridad inferior al hilo de tiempo real `"Pro Audio"`.
+pub struct DecodeThreadQoSGuard {
+    #[cfg(windows)]
+    _inner: wasapi::DecodeThreadQoSGuard,
+}
+
+/// Activa la política de planificación de audio del hilo actual (`thfi-decode`).
+pub fn register_decode_thread_qos() -> DecodeThreadQoSGuard {
+    DecodeThreadQoSGuard {
+        #[cfg(windows)]
+        _inner: wasapi::DecodeThreadQoSGuard::register(),
+    }
+}
+
+/// Crea el backend de salida predeterminado para la plataforma actual.
+pub fn default_backend() -> Result<Box<dyn AudioBackend>> {
+    #[cfg(windows)]
+    {
+        Ok(Box::new(wasapi::WasapiBackend::new()))
+    }
+    #[cfg(target_os = "linux")]
+    {
+        Ok(Box::new(alsa::AlsaBackend::new("hw:0,0")))
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        Err(crate::error::AudioError::Unsupported(
+            "no hay backend de audio implementado para esta plataforma",
+        ))
+    }
+}

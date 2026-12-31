@@ -1,0 +1,42 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/audio-core",
+    "crates/player-tui",
+]
+
+[workspace.package]
+version = "0.7.0"
+edition = "2024"
+rust-version = "1.94"
+publish = false
+
+[workspace.dependencies]
+audio-core = { path = "crates/audio-core" }
+rtrb = "0.4"
+symphonia = { version = "0.6", default-features = false, features = ["flac", "wav", "aiff", "pcm", "mp3", "ogg", "vorbis", "alac", "isomp4", "aac", "all-meta", "opt-simd"] }
+wasapi = "0.29"
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant"] }
+lofty = "0.26"
+ebur128 = "0.1.11"
+rubato = "5.2"
+rustfft = "6.4"
+cc = "1.16"
+thiserror = "2"
+log = "0.4"
+env_logger = "0.11"
+assert_no_alloc = "1.1"
+ratatui = "0.30"
+crossterm = "0.29"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "bmp"] }
+
+[profile.dev]
+opt-level = 2
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
