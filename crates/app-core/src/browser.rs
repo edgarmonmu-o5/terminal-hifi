@@ -62,7 +62,10 @@ pub enum BrowserAction {
         label: String,
     },
     /// Agregar pistas al final de la cola actual sin cortar la reproducción (`e`).
-    Enqueue { paths: Vec<PathBuf>, label: String },
+    Enqueue {
+        paths: Vec<PathBuf>,
+        label: String,
+    },
     /// Cerrar el modal del explorador.
     Close,
     /// Salir limpiamente de la aplicación (`q`).
@@ -268,19 +271,14 @@ impl FileBrowser {
                             }
                         }
 
-                        dirs.sort_by(|a, b| {
-                            a.name.to_lowercase().cmp(&b.name.to_lowercase())
-                        });
-                        files.sort_by(|a, b| {
-                            a.name.to_lowercase().cmp(&b.name.to_lowercase())
-                        });
+                        dirs.sort_by_cached_key(|a| a.name.to_lowercase());
+                        files.sort_by_cached_key(|a| a.name.to_lowercase());
 
                         self.all_entries.extend(dirs);
                         self.all_entries.extend(files);
                     }
                     Err(err) => {
-                        self.error_msg =
-                            Some(format!("No se pudo leer la carpeta ({err})"));
+                        self.error_msg = Some(format!("No se pudo leer la carpeta ({err})"));
                     }
                 }
             }
@@ -413,11 +411,7 @@ impl FileBrowser {
                         buf.push(c);
                     }
                     KeyCode::Enter => {
-                        let cleaned = buf
-                            .trim()
-                            .trim_matches('"')
-                            .trim_matches('\'')
-                            .to_string();
+                        let cleaned = buf.trim().trim_matches('"').trim_matches('\'').to_string();
                         self.input_mode = BrowserInputMode::Normal;
                         if cleaned.is_empty() {
                             return BrowserAction::None;
@@ -750,11 +744,7 @@ fn onedrive_dir() -> Option<PathBuf> {
 }
 
 fn find_first_existing(candidates: &[Option<PathBuf>]) -> Option<PathBuf> {
-    candidates
-        .iter()
-        .flatten()
-        .find(|p| p.is_dir())
-        .cloned()
+    candidates.iter().flatten().find(|p| p.is_dir()).cloned()
 }
 
 fn find_music_dir() -> Option<PathBuf> {
@@ -844,10 +834,7 @@ mod tests {
 
     #[test]
     fn browser_navigates_filters_and_plays_folder_ignoring_non_audio() {
-        let root = std::env::temp_dir().join(format!(
-            "thfi_browser_test_{}",
-            std::process::id()
-        ));
+        let root = std::env::temp_dir().join(format!("thfi_browser_test_{}", std::process::id()));
         let album = root.join("Album_HiRes");
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&album).unwrap();
@@ -865,7 +852,10 @@ mod tests {
             .position(|e| e.name == "Album_HiRes")
             .expect("debe listar Album_HiRes");
         browser.selected = album_idx;
-        assert_eq!(browser.handle_key(key(KeyCode::Enter), true), BrowserAction::None);
+        assert_eq!(
+            browser.handle_key(key(KeyCode::Enter), true),
+            BrowserAction::None
+        );
 
         // Dentro de Album_HiRes deben verse solo `..`, `01_intro.flac` y `02_master.dsf`.
         let names: Vec<String> = browser
@@ -892,10 +882,7 @@ mod tests {
         assert!(!filtered.contains(&String::from("01_intro.flac")));
 
         // Seleccionar `02_master.dsf` y pulsar `p` -> PlayCollection empezando en índice 1.
-        let dsf_idx = filtered
-            .iter()
-            .position(|n| n == "02_master.dsf")
-            .unwrap();
+        let dsf_idx = filtered.iter().position(|n| n == "02_master.dsf").unwrap();
         browser.selected = dsf_idx;
         match browser.handle_key(key(KeyCode::Char('p')), true) {
             BrowserAction::PlayCollection {

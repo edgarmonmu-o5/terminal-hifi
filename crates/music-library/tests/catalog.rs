@@ -122,6 +122,7 @@ fn timestamps() {
     assert_eq!(l.active_line(1400), Some("Hola"));
     assert_eq!(l.active_line(2900), Some("Dos"));
     assert_eq!(l.active_line(4900), Some("Hola"));
+    assert_eq!(l.active_index(4900), Some(2));
 }
 
 #[test]
@@ -143,4 +144,48 @@ fn adding_sibling_keeps_cache_and_cover_changes_are_detected() {
         before,
         db.search("first", 1, 0).unwrap()[0].cover.clone().unwrap()
     );
+}
+
+#[test]
+fn genre_fts_and_collections_survive_reopen() {
+    use lofty::prelude::{Accessor, TagExt};
+    use lofty::tag::{Tag, TagType};
+    let d = Dir::new();
+    let path = d.0.join("sound.wav");
+    wav(&path);
+    let mut tag = Tag::new(TagType::Id3v2);
+    tag.set_genre("Electrónica".into());
+    tag.save_to_path(&path, Default::default()).unwrap();
+    let db_path = d.0.join("test.sqlite3");
+    let db = Library::open(&db_path).unwrap();
+    db.scan(std::slice::from_ref(&d.0)).unwrap();
+    assert_eq!(db.search("electronica", 50, 0).unwrap().len(), 1);
+    let id = db.new_collection("Estudio").unwrap();
+    drop(db);
+    let db = Library::open(&db_path).unwrap();
+    assert_eq!(db.genres().unwrap(), ["Electrónica"]);
+    assert_eq!(db.in_genre("ELECTRONICA").unwrap().len(), 1);
+    assert_eq!(db.collections().unwrap()[0].0, id);
+}
+
+#[test]
+fn migrate_v016_preserves_playlists_and_session() {
+    let d = Dir::new();
+    let path = d.0.join("library.sqlite3");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(include_str!("../src/schema.sql")).unwrap();
+    db.execute_batch(
+        "INSERT INTO state VALUES('last','saved'); INSERT INTO playlists VALUES(4,'Viaje');",
+    )
+    .unwrap();
+    drop(db);
+    let library = Library::open(&path).unwrap();
+    library
+        .listen(1_800_000_000_000, 500, "q", "Ejemplo", "Uno")
+        .unwrap();
+    drop(library);
+    let library = Library::open(&path).unwrap();
+    assert_eq!(library.load("last").unwrap().as_deref(), Some("saved"));
+    assert_eq!(library.lists().unwrap(), [(4, "Viaje".into())]);
+    assert_eq!(library.summary().unwrap().total_ms, 500);
 }

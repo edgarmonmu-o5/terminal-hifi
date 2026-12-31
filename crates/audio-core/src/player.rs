@@ -536,7 +536,11 @@ fn build_signal_path(
         settings,
         fir,
         tpdf_dither_active: tpdf_dither_active || equalizer_active,
-        output_backend: backend_name.to_string(),
+        output_backend: if negotiated.device_name.starts_with("ASIO · ") {
+            "ASIO".into()
+        } else {
+            backend_name.to_string()
+        },
         output_device_name: negotiated.device_name.clone(),
         output_sample_rate: negotiated.sample_rate,
         output_container: negotiated.container,
@@ -1183,6 +1187,9 @@ pub struct Playback {
 }
 
 impl Playback {
+    pub fn rendered_frames(&self) -> u64 {
+        self.shared.rendered_frames.load(Ordering::Relaxed)
+    }
     fn audible<T>(&self, read: impl FnOnce(&TrackState, u64) -> T) -> T {
         let mut state = self.live.lock().expect("sesión viva");
         let played = self.shared.frames_played.load(Ordering::Acquire);

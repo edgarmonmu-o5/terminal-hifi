@@ -21,6 +21,7 @@ pub struct Panel {
     pub message: String,
     pub lyrics: Lyrics,
     pub line: String,
+    pub line_index: Option<usize>,
     lyrics_for: Option<PathBuf>,
     text: Option<Receiver<Lyrics>>,
     scan: Option<Scan>,
@@ -31,6 +32,9 @@ pub struct Panel {
     browsing: bool,
 }
 impl Panel {
+    pub fn scanning(&self) -> bool {
+        self.scan.is_some()
+    }
     pub fn move_by(&mut self, d: isize) {
         self.selected = self
             .selected
@@ -191,6 +195,7 @@ impl App {
                 .as_ref()
                 .map_or(0, |p| (p.position_secs() * 1000.) as u64)
                 .saturating_add(e.source.start75.saturating_mul(1000) / 75);
+            self.library.line_index = self.library.lyrics.active_index(ms);
             self.library.line = self
                 .library
                 .lyrics
@@ -222,6 +227,7 @@ impl App {
                 for (label, action) in [
                     ("Carpetas de música · :root ruta", "folders"),
                     ("Colecciones · :assign álbum nombre", "collections"),
+                    ("Géneros · :genre nombre", "genres"),
                     ("Playlists · :new nombre", "lists"),
                     ("Cola · :play-next pista", "queue"),
                     ("Historial", "history"),
@@ -230,6 +236,11 @@ impl App {
                     ("Actualizar biblioteca", "scan"),
                 ] {
                     choices.push((label.to_string(), action.to_string()));
+                }
+            }
+            "genres" => {
+                for genre in db.genres()? {
+                    choices.push((genre.clone(), format!("genre {genre}")));
                 }
             }
             "lists" | "collections" => {
@@ -333,7 +344,7 @@ impl App {
             self.play_tracks(vec![t]);
         }
     }
-    fn play_tracks(&mut self, items: Vec<Track>) {
+    pub fn play_tracks(&mut self, items: Vec<Track>) {
         let queue: Vec<_> = items
             .into_iter()
             .filter(|t| t.available)
@@ -534,6 +545,14 @@ impl App {
                     .collect::<Vec<_>>()
                     .join("\n"));
             }
+            "stats" => return Ok(serde_json::to_string(&db.summary()?)?),
+            "new-collection" => return Ok(format!("Colección #{}", db.new_collection(rest)?)),
+            "genres" => return Ok(db.genres()?.join(" · ")),
+            "genre" => show = Some(db.in_genre(rest)?),
+            "mkdir" => {
+                let path = std::path::Path::new(rest);
+                self.create_folder(path)?;
+            }
             "folders" => return Ok(db.folders()?.join("\n")),
             "folder" => show = Some(db.in_folder(rest)?),
             "album" => show = Some(db.album(id(&mut args)?)?),
@@ -575,7 +594,15 @@ impl App {
             "import" => {
                 let p = PathBuf::from(rest);
                 let n = p.file_stem().ok_or("Ruta inválida")?.to_string_lossy();
-                return Ok(format!("Lista #{}", db.import(&p, &n)?));
+                let existing: std::collections::HashSet<_> =
+                    db.lists()?.into_iter().map(|(_, name)| name).collect();
+                let mut name = n.trim().to_owned();
+                let mut copy = 2;
+                while existing.contains(&name) {
+                    name = format!("{} ({copy})", n.trim());
+                    copy += 1;
+                }
+                return Ok(format!("Lista #{} · {name}", db.import(&p, &name)?));
             }
             "export" => {
                 let k = id(&mut args)?;
@@ -670,6 +697,7 @@ impl App {
             "next" => self.next_track(),
             "prev" => self.prev_track(),
             "stop" => {
+                self.count_audio(true);
                 if let Some(p) = self.playback.take() {
                     p.stop()?;
                 }

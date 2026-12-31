@@ -11,6 +11,14 @@ fn main() {
     let mut build = cc::Build::new();
     build.cpp(true).file("cpp/dsp.cpp").opt_level(3);
 
+    if target.contains("windows") && env::var_os("CARGO_FEATURE_ASIO").is_some() {
+        assert!(target.starts_with("x86_64"), "ASIO requires Windows x64");
+        println!("cargo::rerun-if-changed=cpp/asio_host.cpp");
+        println!("cargo::rustc-link-lib=ole32");
+        println!("cargo::rustc-link-lib=advapi32");
+        println!("cargo::rustc-link-lib=user32");
+        build.file("cpp/asio_host.cpp");
+    }
     let compiler = build.get_compiler();
     if compiler.is_like_msvc() {
         build.flag("/std:c++17").flag("/O2").flag("/EHsc");

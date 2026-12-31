@@ -109,6 +109,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
+name = "app-core"
+version = "0.17.0"
+dependencies = [
+ "audio-core",
+ "base64",
+ "crossterm",
+ "dbus",
+ "image",
+ "log",
+ "md5",
+ "music-library",
+ "ratatui",
+ "serde",
+ "serde_json",
+ "souvlaki",
+ "toml",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "approx"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -161,7 +181,7 @@ checksum = "1254ebf6529f3763c491acfb5ab6e960809e3c75a38584cc664f8c5667fb7107"
 
 [[package]]
 name = "audio-core"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "alsa",
  "assert_no_alloc",
@@ -503,6 +523,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "csbindgen"
+version = "1.9.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "27370712d5831ee4ba8ddbde134cd1c6a3418e96ba4b9d1d88f27a3169013400"
+dependencies = [
+ "regex",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "csscolorparser"
 version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -757,6 +787,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1e6853b52649d4ac5c0bd02320cddc5ba956bdb407c4b75a2c6b75bf51500f8c"
 dependencies = [
  "simd-adler32",
+]
+
+[[package]]
+name = "ffi-c"
+version = "0.17.0"
+dependencies = [
+ "app-core",
+ "audio-core",
+ "csbindgen",
+ "music-library",
+ "serde_json",
 ]
 
 [[package]]
@@ -1276,7 +1317,7 @@ dependencies = [
 
 [[package]]
 name = "music-library"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "audio-core",
  "blake3",
@@ -1599,21 +1640,13 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "player-tui"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
+ "app-core",
  "audio-core",
- "base64",
  "crossterm",
- "dbus",
  "image",
- "log",
- "md5",
- "music-library",
  "ratatui",
- "serde",
- "serde_json",
- "souvlaki",
- "toml",
  "windows-sys 0.61.2",
 ]
 

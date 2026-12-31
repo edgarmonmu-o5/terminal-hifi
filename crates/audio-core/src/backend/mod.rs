@@ -52,6 +52,7 @@ pub struct SharedState {
     pub device_busy: AtomicBool,
     /// Total acumulado de frames entregados al dispositivo desde `base_position_secs`.
     pub frames_played: AtomicU64,
+    pub(crate) rendered_frames: AtomicU64,
     /// Número de bloques en los que el ring buffer se quedó vacío antes de `eos`.
     pub underruns: AtomicU64,
     /// Posición base en segundos (`f64::to_bits`) tras un `seek` o transición gapless.
@@ -160,6 +161,9 @@ impl RenderSource {
         } else {
             dst[silence_from..].fill(0);
         }
+        self.shared
+            .rendered_frames
+            .fetch_add((used / channels) as u64, Ordering::Relaxed);
         used / channels
     }
 }

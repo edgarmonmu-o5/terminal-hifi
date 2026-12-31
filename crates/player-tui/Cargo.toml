@@ -11,14 +11,7 @@ name = "terminal-hifi"
 path = "src/main.rs"
 
 [dependencies]
-souvlaki = "0.8.3"
-base64="0.22"
-md5="0.7"
-log.workspace=true
-music-library = {path="../music-library"}
-serde.workspace=true
-serde_json.workspace=true
-toml.workspace=true
+app-core = {path="../app-core"}
 audio-core = { workspace = true }
 ratatui = { workspace = true }
 crossterm = { workspace = true }
@@ -31,6 +24,3 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_Shell", "Win32_UI_Input_KeyboardAndMouse",
     "Win32_System_Pipes","Win32_Security","Win32_Security_Authorization","Win32_Storage_FileSystem","Win32_System_IO","Win32_System_Console",
 ] }
-
-[target.'cfg(target_os="linux")'.dependencies]
-dbus = {version="0.9",features=["vendored"]}

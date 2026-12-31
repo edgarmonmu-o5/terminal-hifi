@@ -40,6 +40,7 @@ fn digest(path: &Path) -> Result<String> {
 fn inspect(path: &Path, mut parts: Vec<Source>, folder_cover: Option<String>) -> Vec<Track> {
     let m = audio_core::read_metadata(path);
     let mut t = Track {
+        genre: m.genre.clone().unwrap_or_default(),
         disc: m.disc_number.unwrap_or(1),
         year: m.year.unwrap_or(0),
         format: m.codec.clone(),
@@ -174,7 +175,7 @@ impl Library {
                 (stamp, art, std::sync::OnceLock::new())
             });
             let stamp = format!(
-                "{}:{:?}:{:?}:{}",
+                "genre1:{}:{:?}:{:?}:{}",
                 meta.len(),
                 meta.modified().ok(),
                 art_stamp,
@@ -244,7 +245,8 @@ impl Library {
                     tx.execute("INSERT OR IGNORE INTO membership SELECT ?,collection FROM membership WHERE album=?",params![album,a])?;
                 }
                 let words = key(&format!(
-                    "{} {} {} {} {} {} {} {} {}",
+                    "{} {} {} {} {} {} {} {} {} {}",
+                    t.genre,
                     t.label(),
                     t.album_artist,
                     s.album.as_deref().unwrap_or(""),

@@ -182,7 +182,10 @@ impl SignalPathInfo {
             )
         };
 
-        let decoder_detail = if matches!(
+        let native = p.is_dop && p.output_backend == "ASIO";
+        let decoder_detail = if native {
+            format!("DSD nativo · {} Hz · 1 bit", p.source_sample_rate * 16)
+        } else if matches!(
             p.source_codec.as_str(),
             "Opus" | "WavPack" | "DST" | "WavPack DSD"
         ) {
@@ -282,14 +285,22 @@ impl SignalPathInfo {
         } else {
             format!("{backend} · Compartida / NO Bit-Perfect")
         };
-        let output_detail = format!(
-            "{backend} · {} · {} Hz · {:?} ({}-bit) · Vol: {}",
-            p.output_device_name,
-            p.output_sample_rate,
-            p.output_container,
-            p.output_container.valid_bits(),
-            p.volume_mode.label()
-        );
+        let output_detail = if native {
+            format!(
+                "{} · DSD nativo · {} Hz · 1 bit",
+                p.output_device_name,
+                p.output_sample_rate * 16
+            )
+        } else {
+            format!(
+                "{backend} · {} · {} Hz · {:?} ({}-bit) · Vol: {}",
+                p.output_device_name,
+                p.output_sample_rate,
+                p.output_container,
+                p.output_container.valid_bits(),
+                p.volume_mode.label()
+            )
+        };
 
         let stages = vec![
             SignalPathStage {
@@ -321,7 +332,7 @@ impl SignalPathInfo {
             source_bits: p.source_bits,
             source_channels: p.source_channels,
             gapless_support: p.gapless_support,
-            is_dop: p.is_dop,
+            is_dop: p.is_dop && !native,
             dsd_to_pcm_active: p.dsd_to_pcm_active,
             resampler_active: p.resampler_active,
             replay_gain_active: p.replay_gain_active,
@@ -377,6 +388,22 @@ mod tests {
             volume_mode: VolumeControlMode::HardwareEndpoint,
         };
         let bp = SignalPathInfo::build(params.clone());
+        let mut dsd = params.clone();
+        dsd.source_codec = "DSD64".into();
+        dsd.source_container = "DSF".into();
+        dsd.dsd_native_rate = Some(2_822_400);
+        dsd.source_sample_rate = 176_400;
+        dsd.output_sample_rate = 176_400;
+        dsd.is_dop = true;
+        let dop = SignalPathInfo::build(dsd.clone());
+        assert!(dop.is_dop && dop.stages[1].detail.contains("DoP"));
+        dsd.output_backend = "ASIO".into();
+        dsd.output_device_name = "ASIO · Test".into();
+        let native = SignalPathInfo::build(dsd);
+        assert!(native.bit_perfect_verified && !native.is_dop);
+        assert!(native.stages[3].detail.contains("DSD nativo · 2822400 Hz"));
+        assert!(native.stages.iter().all(|s| !s.detail.contains("DoP")));
+
         params.exclusive_mode = false;
         params.output_backend = "ALSA".into();
         params.output_device_name = "pipewire".into();
