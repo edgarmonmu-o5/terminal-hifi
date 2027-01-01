@@ -4,6 +4,27 @@ Reproductor de archivos locales con un motor compartido en Rust y C++17. Puedes 
 
 [Guía de uso, comandos y requisitos](RELEASE.md) · [Versiones y descargas](https://github.com/edgarmonmu-o5/terminal-hifi/releases) · [Estable anterior 0.9.0 para Windows x64](https://github.com/edgarmonmu-o5/terminal-hifi/releases/tag/v0.9.0)
 
+## Capturas de pantalla
+
+**Escritorio en Windows** · La biblioteca muestra los álbumes y mantiene los controles de reproducción a la vista. Selecciona una captura para ampliarla.
+
+[![Biblioteca de álbumes en WinUI 3 con Mar adentro en reproducción, medidores y controles](docs/capturas/biblioteca.png)](docs/capturas/biblioteca.png)
+
+| Letra sincronizada | Portada ampliada cuando no hay letra |
+| :---: | :---: |
+| [![La ventana con la línea activa resaltada y el fondo verde de la portada](docs/capturas/letra.png)](docs/capturas/letra.png) | [![Eclipse con la portada centrada sobre un fondo rojo](docs/capturas/portada.png)](docs/capturas/portada.png) |
+| **Actividad de los últimos 30 días** | **Ecualizador de 15 bandas** |
+| [![Inicio con días de escucha, racha, tiempo total e historial reciente](docs/capturas/inicio.png)](docs/capturas/inicio.png) | [![Audio y DSP con las ganancias por frecuencia y el preamplificador](docs/capturas/ecualizador.png)](docs/capturas/ecualizador.png) |
+
+<details>
+<summary><strong>Ver la versión de terminal en Linux</strong></summary>
+
+[![Terminal en Linux con portada, vúmetros estéreo, espectro FFT, ruta de señal y cola](docs/capturas/terminal.png)](docs/capturas/terminal.png)
+
+</details>
+
+*Capturas de la versión 0.17.1 con una biblioteca de demostración, estadísticas de ejemplo y salida de audio virtual.*
+
 ## Color y reproducción ampliada
 
 WinUI toma el color dominante de la portada para teñir la ventana, los controles y la barra de reproducción. El modo **Azul marino** mantiene el texto blanco y vuelve al fondo inicial al detener la música o cuando falta la portada. Elige Mica o Acrylic y ajusta la transparencia en **Configuración**.
