@@ -52,25 +52,34 @@ public sealed partial class MainWindow
             Core.Call(new{op="seek",value=sec});
             await Task.Delay(1700);
         }
-        await PlayDemo("Mar adentro",72);
-        await ViewPage("Álbumes","biblioteca",3800);
-        await ViewPage("Cola","cola");
-        await PlayDemo("La ventana",65);
-        await ViewPage("Reproducción","letra",2200);
-        await PlayDemo("Eclipse",77);
-        await ViewPage("Reproducción","portada",2200);
-        await ViewPage("Inicio","inicio");
         await PlayDemo("Mar adentro",61);
         Core.Cmd("preamp -4");
         var gains=new double[]{3,3.5,3,2,0.5,-1,-1.5,-1,0,1.5,2.5,3.5,3,2,1};
         for(int i=0;i<gains.Length;i++)Core.Call(new{op="band",id=i,value=gains[i]});
-        await ViewPage("Audio y DSP","ecualizador");
-        AppWindow.Resize(new Windows.Graphics.SizeInt32(1280,1040));
+        Go("Audio y DSP");
+        await openingPage;
         await Task.Delay(1100);
-        await Capture("dsp");
-        Core.Cmd("stop");
-        AppWindow.Resize(new Windows.Graphics.SizeInt32(1280,861));
-        await ViewPage("Configuración","ajustes");
-        await ViewPage("Álbumes","marino",2100);
+        if(View.Children[0] is ScrollViewer pane && pane.Content is StackPanel sheet) {
+            var eq=(Border)sheet.Children[1];
+            var position=eq.TransformToVisual(sheet).TransformPoint(new Windows.Foundation.Point(0,0));
+            pane.ChangeView(null,position.Y,null,true);
+            await Task.Delay(1100);
+            await Capture("bandas");
+        }
+        // Render the same window content at a larger desktop size on the virtual display.
+        Root.HorizontalAlignment=HorizontalAlignment.Left;
+        Root.VerticalAlignment=VerticalAlignment.Top;
+        Root.Width=1250;Root.Height=807;
+        await Task.Delay(700);
+        await ViewPage("Álbumes","albumes",4000);
+        await ViewPage("Canciones","canciones",2500);
+        Root.Height=965;
+        await ViewPage("Audio y DSP","audio");
+        Root.Height=830;
+        await PlayDemo("La ventana",65);
+        await ViewPage("Reproducción","letras");
+        await PlayDemo("Eclipse",74);
+        await ViewPage("Reproducción","ampliada");
+        await ViewPage("Inicio","actividad");
     }
 }
