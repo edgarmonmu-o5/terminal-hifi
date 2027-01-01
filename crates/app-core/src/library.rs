@@ -32,6 +32,10 @@ pub struct Panel {
     browsing: bool,
 }
 impl Panel {
+    pub(crate) fn lyrics_ready(&self, path: &std::path::Path) -> bool {
+        self.lyrics_for.as_deref() == Some(path) && self.text.is_none()
+    }
+
     pub fn scanning(&self) -> bool {
         self.scan.is_some()
     }
@@ -184,11 +188,15 @@ impl App {
                     let _ = tx.send(Lyrics::load(&p));
                 });
             }
-            if let Some(rx) = &self.library.text
-                && let Ok(l) = rx.try_recv()
-            {
-                self.library.lyrics = l;
-                self.library.text = None;
+            if let Some(rx) = &self.library.text {
+                match rx.try_recv() {
+                    Ok(lyrics) => {
+                        self.library.lyrics = lyrics;
+                        self.library.text = None;
+                    }
+                    Err(mpsc::TryRecvError::Disconnected) => self.library.text = None,
+                    Err(mpsc::TryRecvError::Empty) => {}
+                }
             }
             let ms = self
                 .playback

@@ -3,6 +3,7 @@
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
  <Grid x:Name="Root">
   <Grid.Resources>
+   <SolidColorBrush x:Key="AlbumAccent" Color="#BDD8FF"/>
    <Style x:Key="Bare" TargetType="Button">
     <Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/>
     <Setter Property="CornerRadius" Value="12"/><Setter Property="Padding" Value="9,7"/>
@@ -38,7 +39,7 @@
    <Grid x:Name="Rail" Margin="12,22,8,12" RowSpacing="12">
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <StackPanel Orientation="Horizontal" Margin="12,0,0,11" Spacing="10">
-     <FontIcon Glyph="&#xE9D9;" Foreground="#53C6A8"/><TextBlock Text="Terminal Hi-Fi" FontWeight="SemiBold" FontSize="19"/>
+     <FontIcon Glyph="&#xE9D9;" Foreground="{StaticResource AlbumAccent}"/><TextBlock Text="Terminal Hi-Fi" FontWeight="SemiBold" FontSize="19"/>
     </StackPanel>
     <ListView x:Name="Nav" Grid.Row="1" SelectionMode="Single" Background="Transparent"/>
     <Grid x:Name="MeterHost" Height="90" Grid.Row="2" Margin="12,0"/>
@@ -83,31 +84,111 @@
      <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="7">
       <Button x:Name="Mix" Style="{StaticResource Bare}" Content="&#xE8B1;"/>
       <Button x:Name="Prev" Style="{StaticResource Bare}" Content="&#xE892;" ToolTipService.ToolTip="Anterior · P"/>
-      <Button x:Name="Play" FontFamily="Segoe Fluent Icons" Content="&#xE768;" FontSize="21" Width="48" Height="48" CornerRadius="24" Background="#82E1C5" Foreground="#102C27" ToolTipService.ToolTip="Reproducir o pausar · Espacio"/>
+      <Button x:Name="Play" FontFamily="Segoe Fluent Icons" Content="&#xE768;" FontSize="21" Width="48" Height="48" CornerRadius="24" Background="{StaticResource AlbumAccent}" Foreground="#09172D" BorderThickness="0" ToolTipService.ToolTip="Reproducir o pausar · Espacio"/>
       <Button x:Name="Next" Style="{StaticResource Bare}" Content="&#xE893;" ToolTipService.ToolTip="Siguiente · N"/>
       <Button x:Name="Loop" Style="{StaticResource Bare}" Content="&#xE8EE;"/>
      </StackPanel>
      <Grid ColumnSpacing="7">
       <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
       <TextBlock x:Name="Clock" VerticalAlignment="Center" FontSize="11" Text="00:00"/>
-      <Slider Grid.Column="1" x:Name="Progress" StepFrequency="0.01" SmallChange="1" Minimum="0" Maximum="1" IsThumbToolTipEnabled="False"/>
+      <Slider Grid.Column="1" x:Name="Progress" Foreground="{StaticResource AlbumAccent}" StepFrequency="0.01" SmallChange="1" Minimum="0" Maximum="1" IsThumbToolTipEnabled="False"/>
       <TextBlock Grid.Column="2" x:Name="Duration" VerticalAlignment="Center" FontSize="11" Text="00:00"/>
      </Grid>
     </StackPanel>
     <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="2">
      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
       <Button x:Name="Mute" Content="&#xE767;" Style="{StaticResource Bare}" ToolTipService.ToolTip="Silencio · M"/>
-      <Slider x:Name="Volume" Minimum="0" Maximum="100" Width="110"/>
+      <Slider x:Name="Volume" Foreground="{StaticResource AlbumAccent}" Minimum="0" Maximum="100" Width="110"/>
       <Button x:Name="Stop" Content="&#xE71A;" Style="{StaticResource Bare}" ToolTipService.ToolTip="Detener"/>
      </StackPanel>
      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="2">
       <Button x:Name="Queue" Style="{StaticResource Bare}" Content="&#xE8FD;" ToolTipService.ToolTip="Cola"/>
       <Button x:Name="Words" Style="{StaticResource Bare}" Content="&#xE8D2;" ToolTipService.ToolTip="Letras"/>
       <Button x:Name="Eq" Style="{StaticResource Bare}" Content="&#xE9E9;" ToolTipService.ToolTip="Audio y DSP · E"/>
-      <Button x:Name="Expand" Style="{StaticResource Bare}" Content="&#xE740;" ToolTipService.ToolTip="Ampliar álbum"/>
      </StackPanel>
     </StackPanel>
    </Grid>
   </Border>
+  <!-- The player occupies the same translucent surface as the library. -->
+  <Grid x:Name="Immersive" Grid.RowSpan="2" Visibility="Collapsed" RequestedTheme="Dark">
+   <Grid.RowDefinitions><RowDefinition Height="40"/><RowDefinition Height="*"/><RowDefinition Height="48"/></Grid.RowDefinitions>
+   <Button x:Name="CollapseAlbum" Style="{StaticResource Bare}" HorizontalAlignment="Center"
+           ToolTipService.ToolTip="Volver · F12" AutomationProperties.Name="Cerrar vista ampliada" Width="96" Height="36">
+    <Border Background="White" Opacity=".38" Width="58" Height="4" CornerRadius="2"/>
+   </Button>
+   <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled"
+                 HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
+    <Grid x:Name="AlbumLayout" HorizontalAlignment="Center" VerticalAlignment="Center">
+     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+     <Grid x:Name="Focal" Width="430" Height="430" HorizontalAlignment="Center">
+      <Border Margin="0,9,0,-9" Background="#24000000" CornerRadius="16"/>
+      <Border Margin="0,4,0,-4" Background="#30000000" CornerRadius="14"/>
+      <Border CornerRadius="13" Background="#19000000" BorderThickness="1" BorderBrush="#20FFFFFF">
+       <Grid>
+        <FontIcon x:Name="ArtFallback" Glyph="&#xE93C;" FontSize="78" Opacity=".45" Foreground="White"/>
+        <Image x:Name="LargeArt" Stretch="Uniform" AutomationProperties.Name="Portada del álbum"/>
+       </Grid>
+      </Border>
+     </Grid>
+     <StackPanel x:Name="NowDetails" Grid.Row="1" Width="430" Margin="0,18,0,0">
+      <Grid ColumnSpacing="10">
+       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+       <StackPanel>
+        <TextBlock x:Name="NowTitle" TextTrimming="CharacterEllipsis" Foreground="White" FontSize="24" FontWeight="Bold"/>
+        <TextBlock x:Name="NowArtist" TextTrimming="CharacterEllipsis" Foreground="White" Opacity=".77" FontSize="18"/>
+       </StackPanel>
+       <Button x:Name="More" Grid.Column="1" Style="{StaticResource Bare}" Content="&#xE712;" FontSize="22" VerticalAlignment="Center"
+               ToolTipService.ToolTip="Más opciones" AutomationProperties.Name="Más opciones">
+        <Button.Flyout>
+         <MenuFlyout>
+          <MenuFlyoutItem x:Name="InspectPath" Text="Ruta de señal"/>
+          <MenuFlyoutItem x:Name="EditSound" Text="Audio y DSP"/>
+          <ToggleMenuFlyoutItem x:Name="ShowSpectrum" Text="Espectro y vúmetro"/>
+          <MenuFlyoutSeparator/>
+          <MenuFlyoutItem x:Name="StopPlayback" Text="Detener"/>
+         </MenuFlyout>
+        </Button.Flyout>
+       </Button>
+      </Grid>
+      <Grid x:Name="SpectrumHost" Height="85" Margin="0,8,0,0" Visibility="Collapsed"/>
+      <Slider x:Name="NowProgress" Foreground="White" Minimum="0" Maximum="1" StepFrequency="0.01" SmallChange="1"
+              IsThumbToolTipEnabled="False" AutomationProperties.Name="Posición de reproducción"/>
+      <Grid Margin="0,-4,0,5" ColumnSpacing="10">
+       <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+       <TextBlock x:Name="Elapsed" Text="00:00" Foreground="White" Opacity=".78" FontSize="12"/>
+       <TextBlock x:Name="NowFormat" Grid.Column="1" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis"
+                  Foreground="White" Opacity=".74" FontSize="12" FontWeight="SemiBold"/>
+       <TextBlock x:Name="Remaining" Grid.Column="2" Text="−00:00" Foreground="White" Opacity=".78" FontSize="12"/>
+      </Grid>
+      <Grid Height="64">
+       <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/>
+       </Grid.ColumnDefinitions>
+       <Button x:Name="NowMix" Style="{StaticResource Bare}" Content="&#xE8B1;" HorizontalAlignment="Center" AutomationProperties.Name="Aleatorio"/>
+       <Button x:Name="NowPrev" Grid.Column="1" Style="{StaticResource Bare}" Content="&#xE892;" FontSize="27" HorizontalAlignment="Center" ToolTipService.ToolTip="Anterior · P" AutomationProperties.Name="Anterior"/>
+       <Button x:Name="NowPlay" Grid.Column="2" Style="{StaticResource Bare}" Content="&#xE768;" FontSize="36" HorizontalAlignment="Center" ToolTipService.ToolTip="Reproducir o pausar · Espacio" AutomationProperties.Name="Reproducir o pausar"/>
+       <Button x:Name="NowNext" Grid.Column="3" Style="{StaticResource Bare}" Content="&#xE893;" FontSize="27" HorizontalAlignment="Center" ToolTipService.ToolTip="Siguiente · N" AutomationProperties.Name="Siguiente"/>
+       <Button x:Name="NowLoop" Grid.Column="4" Style="{StaticResource Bare}" Content="&#xE8EE;" HorizontalAlignment="Center" AutomationProperties.Name="Repetición"/>
+      </Grid>
+      <Grid ColumnSpacing="7" Margin="0,9,0,0">
+       <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+       <Button x:Name="NowMute" Style="{StaticResource Bare}" Padding="5" Content="&#xE767;" FontSize="15" ToolTipService.ToolTip="Silencio · M" AutomationProperties.Name="Silencio"/>
+       <Slider x:Name="NowVolume" Grid.Column="1" Foreground="White" Minimum="0" Maximum="100" Opacity=".76" AutomationProperties.Name="Volumen"/>
+       <FontIcon Grid.Column="2" Glyph="&#xE995;" FontSize="15" Opacity=".75"/>
+      </Grid>
+     </StackPanel>
+     <ListView x:Name="Verse" Grid.Column="1" Grid.RowSpan="2" Visibility="Collapsed" SelectionMode="None"
+               Background="Transparent" AutomationProperties.Name="Letra" HorizontalContentAlignment="Stretch"/>
+    </Grid>
+   </ScrollViewer>
+   <Grid Grid.Row="2" Margin="22,0,22,10">
+    <Button x:Name="NowDevice" Style="{StaticResource Bare}" Content="&#xE995;" ToolTipService.ToolTip="Ruta de señal" AutomationProperties.Name="Ruta de señal"/>
+    <StackPanel HorizontalAlignment="Right" Orientation="Horizontal" Spacing="12">
+     <Button x:Name="NowWords" Style="{StaticResource Bare}" Content="&#xE8D2;" ToolTipService.ToolTip="Mostrar u ocultar letra" AutomationProperties.Name="Mostrar u ocultar letra" Visibility="Collapsed"/>
+     <Button x:Name="NowQueue" Style="{StaticResource Bare}" Content="&#xE8FD;" ToolTipService.ToolTip="Cola" AutomationProperties.Name="Cola"/>
+    </StackPanel>
+   </Grid>
+  </Grid>
  </Grid>
 </Window>

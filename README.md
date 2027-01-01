@@ -1,8 +1,14 @@
-# Terminal Hi-Fi 0.17.0 · Versión de prueba
+# Terminal Hi-Fi 0.17.1 · Versión de prueba
 
 Reproductor de archivos locales con un motor compartido en Rust y C++17. Puedes usar la terminal en Windows y Linux o abrir la ventana de escritorio en Windows.
 
 [Guía de uso, comandos y requisitos](RELEASE.md) · [Versiones y descargas](https://github.com/edgarmonmu-o5/terminal-hifi/releases) · [Estable anterior 0.9.0 para Windows x64](https://github.com/edgarmonmu-o5/terminal-hifi/releases/tag/v0.9.0)
+
+## Color y reproducción ampliada
+
+WinUI toma el color dominante de la portada para teñir la ventana, los controles y la barra de reproducción. El modo **Azul marino** mantiene el texto blanco y vuelve al fondo inicial al detener la música o cuando falta la portada. Elige Mica o Acrylic y ajusta la transparencia en **Configuración**.
+
+Pulsa la portada o **F12** para ampliarla. Si no hay letra, la portada ocupa el centro. El menú **…** reúne las herramientas de audio y el visualizador. **F11** conserva la pantalla completa.
 
 ## Biblioteca y sesión
 
@@ -155,6 +161,7 @@ El bucle WASAPI de salida (`thfi-render`) está diseñado con estas reglas.
 
 | Versión | Fecha | Enfoque principal |
 | --- | --- | --- |
+| **`v0.17.1`** | 2027-01-01 | Paleta por portada, transparencias y vista ampliada adaptable |
 | **`v0.17.0`** | 2026-12-31 | WinUI 3, biblioteca por género, estadísticas locales, app-core, DLL y salida ASIO x64 |
 | **`v0.16.0`** | 2026-12-31 | Biblioteca, CUE y letras, sesión, EQ paramétrico, FIR, códecs externos, IPC y controles multimedia |
 | **`v0.9.0`** | 2026-12-31 | Ecualizador de 15 bandas en Windows y terminal, limitador y publicación de ejecutables |

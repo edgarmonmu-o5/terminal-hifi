@@ -6,6 +6,7 @@ pub mod cover;
 pub mod desktop;
 pub mod ipc;
 pub mod library;
+mod palette;
 pub mod queue;
 pub mod social;
 pub mod stats;

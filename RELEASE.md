@@ -1,4 +1,11 @@
-# Terminal Hi-Fi 0.17.0 · Versión de prueba
+# Terminal Hi-Fi 0.17.1 · Versión de prueba
+
+## Novedades de la vista de álbum
+
+- La barra de reproducción, el fondo y el panel de biblioteca adoptan los colores de la portada. La pausa mantiene la paleta. Al detener la música o cuando falta la imagen, el tema predeterminado vuelve al azul marino con texto blanco.
+- Si ya usabas el tema claro o el del sistema, selecciona **Configuración → Apariencia → Azul marino**. Conservas los ajustes de Mica, Acrylic y transparencia. El efecto del escritorio depende de que Windows permita transparencias.
+- Pulsa la portada para ampliarla. Si la pista no tiene letra, la imagen queda centrada. Si tiene letra, usa el icono de letras para mostrarla u ocultarla.
+- Pulsa **…** para acceder al espectro, al DSP y a la ruta de señal. La pequeña barra superior o **F12** cierran la vista. **F11** alterna la pantalla completa.
 
 ## Cómo empezar en Windows
 
@@ -9,7 +16,7 @@
 
 ## La ventana WinUI 3
 
-- **Inicio** muestra días activos, racha, tiempo por día, artistas y álbumes más escuchados. El registro empieza con esta versión y se guarda localmente. Se cuentan los cuadros reproducidos, se excluyen pausas y saltos y se divide el tiempo al cruzar la medianoche.
+- **Inicio** muestra días activos, racha, tiempo por día, artistas y álbumes más escuchados. El registro está disponible desde la versión 0.17.0 y se guarda localmente. Se cuentan los cuadros reproducidos, se excluyen pausas y saltos y se divide el tiempo al cruzar la medianoche.
 - **Carpetas → una raíz → + Carpeta** crea un directorio real. **Colecciones → + Colección** crea una agrupación lógica. En Canciones, selecciona una pista y usa **+ Colección** para asociar el álbum completo.
 - Crea una lista en **Playlists → + Playlist**. En Canciones puedes añadir una pista o su álbum. Abre la lista para editar su orden. La cola permite arrastrar las filas.
 - Haz clic en la portada o pulsa **F12** para ampliar la vista. **F11** alterna la pantalla completa. Win2D dibuja el espectro de izquierda a derecha, de graves a agudos. La vista de la terminal conserva su diseño.

@@ -109,8 +109,9 @@ public sealed partial class MainWindow
         Search.Visibility=page=="Reproducción"?Visibility.Collapsed:Visibility.Visible;
         Back.Visibility=page=="Inicio"?Visibility.Collapsed:Visibility.Visible;
         Sidebar(page!="Reproducción"&&Root.ActualWidth>=940);
-        Heading.Text=page;Tools.Children.Clear();list=null;lyricsKey="";lyricsList=null;
-        spectrum?.RemoveFromVisualTree();spectrum=null;View.Children.Clear();openingPage=OpenPage(generation);
+        Heading.Text=page;Tools.Children.Clear();list=null;lyricsKey="";
+        ShowAlbum(page=="Reproducción");
+        View.Children.Clear();openingPage=OpenPage(generation);
     }
     async Task OpenPage(int rev)
     {

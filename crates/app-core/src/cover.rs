@@ -9,11 +9,17 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::thread;
 
+use crate::palette::{self, Palette};
 use audio_core::read_cover_art;
 use image::RgbImage;
 use image::imageops::{FilterType, resize};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
+
+struct LoadedCover {
+    image: RgbImage,
+    palette: Option<Palette>,
+}
 
 type CacheKey = (u16, u16, u64, String);
 
@@ -22,7 +28,8 @@ pub struct CoverState {
     next_req_id: u64,
     active_req_id: u64,
     loaded_id: u64,
-    rx: Option<mpsc::Receiver<(u64, Option<RgbImage>)>>,
+    rx: Option<mpsc::Receiver<(u64, Option<LoadedCover>)>>,
+    pub(crate) palette: Option<Palette>,
     thumbnail: Option<RgbImage>,
     cache_key: Option<CacheKey>,
     cached_lines: Vec<Line<'static>>,
@@ -35,6 +42,9 @@ impl Default for CoverState {
 }
 
 impl CoverState {
+    pub(crate) fn pending(&self) -> bool {
+        self.rx.is_some()
+    }
     pub fn image(&self) -> Option<&RgbImage> {
         self.thumbnail.as_ref()
     }
@@ -46,6 +56,7 @@ impl CoverState {
             loaded_id: 0,
             rx: None,
             thumbnail: None,
+            palette: None,
             cache_key: None,
             cached_lines: Vec::new(),
         }
@@ -57,6 +68,7 @@ impl CoverState {
         self.next_req_id = self.next_req_id.saturating_add(1);
         self.active_req_id = req_id;
         self.thumbnail = None;
+        self.palette = None;
         self.loaded_id = 0;
         self.cache_key = None;
 
@@ -68,7 +80,13 @@ impl CoverState {
             .spawn(move || {
                 let thumb = read_cover_art(&path)
                     .and_then(|bytes| image::load_from_memory(&bytes).ok())
-                    .map(|img| img.thumbnail(256, 256).to_rgb8());
+                    .map(|img| {
+                        let small = img.thumbnail(256, 256);
+                        LoadedCover {
+                            palette: palette::extract(&small.to_rgba8()),
+                            image: small.to_rgb8(),
+                        }
+                    });
                 let _ = tx.send((req_id, thumb));
             });
     }
@@ -81,7 +99,8 @@ impl CoverState {
         match rx.try_recv() {
             Ok((req_id, thumb)) => {
                 if req_id == self.active_req_id {
-                    self.thumbnail = thumb;
+                    self.palette = thumb.as_ref().and_then(|cover| cover.palette);
+                    self.thumbnail = thumb.map(|cover| cover.image);
                     self.loaded_id = req_id;
                     self.cache_key = None;
                 }
