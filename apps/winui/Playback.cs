@@ -7,9 +7,6 @@ namespace TerminalHiFi;
 public sealed partial class MainWindow
 {
     string lyricsKey="";
-    ListView? lyricsList;
-    TextBlock? bigTitle,bigArtist,bigMeta;
-    Image? bigImage;
     int activeLine=-1;
     string[] lines=Array.Empty<string>();
     async Task Home(int rev)
@@ -46,56 +43,162 @@ public sealed partial class MainWindow
             if(top.Any())Section(sheet,title,Label(string.Join("\n",top)));
         }
     }
+    bool showLyrics=true, hasLyrics;
+    void WireAlbum()
+    {
+        NowPrev.Click+=(_,_)=>Cmd("prev");
+        NowNext.Click+=(_,_)=>Cmd("next");
+        NowPlay.Click+=(_,_)=>Run(new{op="toggle"});
+        NowMute.Click+=(_,_)=>Run(new{op="mute"});
+        NowMix.Click+=(_,_)=>Shuffle();
+        NowLoop.Click+=(_,_)=>Repeat();
+        NowWords.Click+=(_,_)=>{showLyrics=!showLyrics;ArrangeAlbum();};
+        NowQueue.Click+=(_,_)=>Go("Cola");
+        NowDevice.Click+=(_,_)=>Signal();
+        CollapseAlbum.Click+=(_,_)=>ExpandAlbum();
+        InspectPath.Click+=(_,_)=>Signal();
+        EditSound.Click+=(_,_)=>Go("Audio y DSP");
+        StopPlayback.Click+=(_,_)=>Cmd("stop");
+        ShowSpectrum.Click+=(_,_)=>{
+            if(ShowSpectrum.IsChecked&&spectrum==null){
+                spectrum=new CanvasControl();
+                spectrum.Draw+=DrawMeters;
+                SpectrumHost.Children.Add(spectrum);
+            }
+            SpectrumHost.Visibility=ShowSpectrum.IsChecked?Visibility.Visible:Visibility.Collapsed;
+            ArrangeAlbum();
+        };
+        NowDetails.SizeChanged+=(_,_)=>ArrangeAlbum();
+    }
+
+    void ShowAlbum(bool expanded)
+    {
+        Body.Visibility=Deck.Visibility=expanded?Visibility.Collapsed:Visibility.Visible;
+        Immersive.Visibility=expanded?Visibility.Visible:Visibility.Collapsed;
+        Surface();
+        if(!expanded){
+            LargeArt.Source=null;
+            Verse.Items.Clear();
+            hasLyrics=false;
+        }
+    }
+
     void Now()
     {
-        Tool("Ruta de señal",Signal);Tool("Pantalla completa",Fullscreen);
-        Tool("Espectro",()=>{if(spectrum!=null)spectrum.Visibility=spectrum.Visibility==Visibility.Visible?Visibility.Collapsed:Visibility.Visible;});
-        var grid=new Grid{ColumnSpacing=38,Margin=new Thickness(12,0,12,0)};
-        grid.ColumnDefinitions.Add(new ColumnDefinition());grid.ColumnDefinitions.Add(new ColumnDefinition());
-        var left=new Grid{RowSpacing=8};
-        left.RowDefinitions.Add(new RowDefinition());
-        for(int i=0;i<4;i++)left.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
-        bigImage=new Image{Stretch=Stretch.Uniform,HorizontalAlignment=HorizontalAlignment.Center};
-        left.Children.Add(bigImage);
-        bigTitle=Label("",26,true);bigArtist=Label("",16);bigMeta=Label("",12);
-        bigMeta.Foreground=Accent;
-        spectrum=new CanvasControl{Height=105};spectrum.Draw+=DrawMeters;
-        foreach(var e in new FrameworkElement[]{bigTitle,bigArtist,bigMeta,spectrum}){
-            Grid.SetRow(e,left.Children.Count);left.Children.Add(e);
-        }
-        lyricsList=new ListView{SelectionMode=ListViewSelectionMode.Single,IsItemClickEnabled=false};
-        Grid.SetColumn(lyricsList,1);grid.Children.Add(left);grid.Children.Add(lyricsList);View.Children.Add(grid);Reveal(grid);UpdateLyrics();
+        UpdateAlbum();
+        ArrangeAlbum();
+        Reveal(AlbumLayout);
     }
+
+    void ArrangeAlbum()
+    {
+        if(page!="Reproducción"||Root.ActualWidth<1||Root.ActualHeight<1)return;
+        bool lyrics=hasLyrics&&showLyrics;
+        bool columns=lyrics&&Root.ActualWidth>=760;
+        double width=Math.Max(140,Root.ActualWidth-56);
+        double controls=NowDetails.ActualHeight>0?NowDetails.ActualHeight:210;
+        double available=Math.Max(116,Root.ActualHeight-controls-112);
+        double side=Math.Floor(Math.Min(available,Math.Min(Root.ActualHeight*.61,
+            columns?width*.46:width)));
+        Focal.Width=Focal.Height=side;
+        NowDetails.Width=Math.Min(width,Math.Max(308,side));
+        NowWords.Visibility=hasLyrics?Visibility.Visible:Visibility.Collapsed;
+        NowWords.Opacity=showLyrics?1:.52;
+        Focal.Visibility=lyrics&&!columns?Visibility.Collapsed:Visibility.Visible;
+        Verse.Visibility=lyrics?Visibility.Visible:Visibility.Collapsed;
+        if(!lyrics)return;
+        // Narrow windows switch between the artwork and lyrics, preserving
+        // the transport position and space for one large cover.
+        Grid.SetColumn(Verse,columns?1:0);
+        Grid.SetRowSpan(Verse,columns?2:1);
+        Verse.Margin=columns?new Thickness(46,0,0,0):new Thickness(0);
+        Verse.Height=columns?side+controls:side;
+        Verse.Width=columns?Math.Min(575,width-NowDetails.Width-46):NowDetails.Width;
+    }
+
     void Fullscreen()
     {
         var kind=Microsoft.UI.Windowing.AppWindowPresenterKind.FullScreen;
         AppWindow.SetPresenter(AppWindow.Presenter.Kind==kind?Microsoft.UI.Windowing.AppWindowPresenterKind.Default:kind);
     }
-    void UpdateLyrics()
+
+    void UpdateAlbum()
     {
-        if(lyricsList==null)return;
-        if(bigImage!.Source!=Cover.Source)bigImage.Source=Cover.Source;
-        bigTitle!.Text=Song.Text;bigArtist!.Text=Artist.Text;
-        bigMeta!.Text=string.Join("   ·   ",new[]{Badge.Content.ToString(),Format.Text,state.S("genre"),state.S("year")}.Where(s=>!string.IsNullOrEmpty(s)));
-        var key=entry+"|"+state.S("path");
-        if(lyricsKey!=key){
-            if(cycle%30!=0&&lyricsKey=="pending")return;
-            var lyrics=Core.Get("lyrics");var timed=lyrics.GetProperty("lines");
-            lines=timed.EnumerateArray().Select(x=>x[1].ToString()).ToArray();
-            bool missing=lines.Length==0&&lyrics.S("plain")=="";
-            if(missing&&lyricsKey=="pending")return;
-            lyricsKey=missing?"pending":key;activeLine=-1;lyricsList.Items.Clear();
-            var shown=missing?new[]{"Sin letra disponible","Coloca un archivo .lrc junto a la canción."}:lines.Length==0?lyrics.S("plain").Split('\n'):lines;
+        if(LargeArt.Source!=Cover.Source){
+            LargeArt.Source=Cover.Source;
+            if(Cover.Source!=null)Reveal(LargeArt);
+        }
+        ArtFallback.Visibility=Cover.Source==null?Visibility.Visible:Visibility.Collapsed;
+        NowTitle.Text=Song.Text;
+        NowArtist.Text=Artist.Text;
+        NowFormat.Text=string.Join("  ·  ",new[]{frame[73]==1?"BIT-PERFECT":state.B("bit")?"":"DSP",Format.Text}.Where(s=>s.Length!=0));
+        Elapsed.Text=Clock.Text;
+        Remaining.Text="−"+Core.Clock(frame[69]-frame[68]);
+        NowMix.Content=Mix.Content;NowMix.Opacity=Mix.Opacity;
+        NowLoop.Content=Loop.Content;NowLoop.Opacity=Loop.Opacity;
+        NowPlay.Content=Play.Content;NowMute.Content=Mute.Content;
+        ToolTipService.SetToolTip(NowMix,ToolTipService.GetToolTip(Mix));
+        ToolTipService.SetToolTip(NowLoop,ToolTipService.GetToolTip(Loop));
+        ToolTipService.SetToolTip(NowVolume,state.S("volumeMode"));
+        ToolTipService.SetToolTip(NowArtist,string.Join(" · ",new[]{Artist.Text,state.S("year"),state.S("genre")}.Where(s=>s.Length!=0)));
+        UpdateLyrics();
+    }
+
+    static bool IsVerse(string text)
+    {
+        // LRC metadata and empty timestamps alone do not constitute lyrics.
+        var rest=text.Trim();
+        while(rest.StartsWith('[')){
+            int end=rest.IndexOf(']');
+            if(end<1||!rest[..end].Contains(':'))break;
+            rest=rest[(end+1)..].TrimStart();
+        }
+        return rest.Length>0;
+    }
+
+    void SetLyrics(string[] timed,string plain)
+    {
+        Verse.Items.Clear();
+        activeLine=-1;
+        lines=timed;
+        string[] shown=timed.Length>0?timed:plain.Split('\n').Where(IsVerse).ToArray();
+        hasLyrics=shown.Any(IsVerse);
+        if(hasLyrics){
             foreach(string line in shown){
-                var t=Label(line,22,true);t.Margin=new Thickness(0,9,0,9);t.Opacity=lines.Length==0?.85:.48;lyricsList.Items.Add(t);
+                var t=Label(line.TrimEnd(),23,true);
+                t.Margin=new Thickness(0,9,0,9);
+                t.Opacity=timed.Length==0?.9:.52;
+                Verse.Items.Add(t);
             }
         }
+        ArrangeAlbum();
+    }
+
+    void UpdateLyrics()
+    {
+        var key=entry+"|"+state.S("path");
+        if(!state.B("lyricsReady")||state.S("path").Length==0){
+            if(hasLyrics||lyricsKey.Length!=0)SetLyrics(Array.Empty<string>(),"");
+            lyricsKey="";
+            return;
+        }
+        if(lyricsKey!=key){
+            var lyrics=Core.Get("lyrics");
+            SetLyrics(lyrics.GetProperty("lines").EnumerateArray().Select(x=>x[1].ToString()).ToArray(),lyrics.S("plain"));
+            lyricsKey=key;
+        }
+        if(!hasLyrics||!showLyrics)return;
         int index=int.TryParse(state.S("lineIndex"),out var at)?at:-1;
         if(index>=lines.Length||index==activeLine)return;
-        if(activeLine>=0&&lyricsList.Items[activeLine] is TextBlock prior){prior.Opacity=.48;prior.FontSize=22;prior.ClearValue(TextBlock.ForegroundProperty);}
-        activeLine=index;if(index<0)return;
-        var current=(TextBlock)lyricsList.Items[index];current.Opacity=1;current.Foreground=Accent;current.FontSize=29;
-        lyricsList.ScrollIntoView(current,ScrollIntoViewAlignment.Leading);Reveal(current);
+        if(activeLine>=0&&Verse.Items[activeLine] is TextBlock prior){
+            prior.Opacity=.52;prior.FontSize=23;prior.ClearValue(TextBlock.ForegroundProperty);
+        }
+        activeLine=index;
+        if(index<0)return;
+        var current=(TextBlock)Verse.Items[index];
+        current.Opacity=1;current.Foreground=Brush(Colors.White);current.FontSize=29;
+        Verse.ScrollIntoView(current,ScrollIntoViewAlignment.Leading);
+        Reveal(current);
     }
     async void Signal()
     {
@@ -120,7 +223,7 @@ public sealed partial class MainWindow
         var k=e.Key;
         bool ctrl=(Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control)&Windows.UI.Core.CoreVirtualKeyStates.Down)!=0;
         if(ctrl&&k!=VirtualKey.C)return;
-        if(focused is Slider or ComboBox&&k!=VirtualKey.Escape&&k!=VirtualKey.F2&&k!=VirtualKey.Space)return;
+        if(focused is Slider or ComboBox&&k is not (VirtualKey.Escape or VirtualKey.F2 or VirtualKey.F11 or VirtualKey.F12 or VirtualKey.Space))return;
         int n=(int)k;bool files=page is "Explorador" or "Carpetas";
         if(files&&n>=49&&n<=53){if(page=="Carpetas")Go("Explorador");LoadFolder(Core.Call(new{op="browser",bookmark=n-48}));}
         else if(files&&k is VirtualKey.P or VirtualKey.Space)BrowserPlay(false);
@@ -157,7 +260,12 @@ public sealed partial class MainWindow
                     int delta=k switch{VirtualKey.PageUp=>-10,VirtualKey.PageDown=>10,VirtualKey.Home=>-list.Items.Count,VirtualKey.End=>list.Items.Count,VirtualKey.K or VirtualKey.Up=>-1,_=>1};
                     list.SelectedIndex=Math.Clamp(list.SelectedIndex+delta,0,list.Items.Count-1);list.ScrollIntoView(list.SelectedItem);
                 }break;
-            case VirtualKey.Escape:if(page=="Inicio")Close();else Go(page=="Explorador"?"Carpetas":"Inicio");break;
+            case VirtualKey.Escape:
+                if(AppWindow.Presenter.Kind==Microsoft.UI.Windowing.AppWindowPresenterKind.FullScreen)Fullscreen();
+                else if(page=="Reproducción")ExpandAlbum();
+                else if(page=="Inicio")Close();
+                else Go(page=="Explorador"?"Carpetas":"Inicio");
+                break;
             case VirtualKey.C when ctrl:case VirtualKey.Q:Close();break;
             default:return;
         }

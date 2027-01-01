@@ -168,22 +168,21 @@ impl App {
                 }
             })
             .unwrap_or_default();
-        let tint = self.cover.image().and_then(|img| {
-            let mut acc = [0u64; 3];
-            let mut n = 0;
-            for p in img.pixels().step_by(97) {
-                for (s, c) in acc.iter_mut().zip(p.0) {
-                    *s += u64::from(c)
-                }
-                n += 1;
-            }
-            if n == 0 {
-                None
-            } else {
-                Some(acc.map(|v| v / n))
-            }
-        });
-        json!({"title":if item.is_some(){m.display_title(&path)}else{"Elige una pista".into()},"artist":m.display_artist(),"album":m.display_album(),"genre":m.genre,"year":m.year,"disc":m.disc_number,"track":m.track_number,"path":path,"tint":tint,"line":self.library.line,"lineIndex":self.library.line_index,"format":format,"signal":stages,"entry":item.map(|i|i.source.entry),"shuffle":self.state.config.shuffle,"repeat":self.state.config.repeat,"status":self.status_message,"scan":self.library.message,"bit":self.opts.bit_perfect,"volumeMode":self.playback.as_ref().map(|p|p.volume_mode().label()),"eq":self.eq_enabled(),"band":self.eq_band,"queueSize":self.queue.len(),"selection":self.queue_selected})
+        let palette = self.cover.palette;
+        json!({
+            "title":if item.is_some(){m.display_title(&path)}else{"Elige una pista".into()},
+            "artist":m.display_artist(),"album":m.display_album(),"genre":m.genre,
+            "year":m.year,"disc":m.disc_number,"track":m.track_number,"path":path,
+            "tint":palette.map(|p|p.primary),"undertone":palette.map(|p|p.secondary),
+            "coverPending":self.cover.pending(),"lyricsReady":self.library.lyrics_ready(&path),
+            "line":self.library.line,"lineIndex":self.library.line_index,
+            "format":format,"signal":stages,"entry":item.map(|i|i.source.entry),
+            "shuffle":self.state.config.shuffle,"repeat":self.state.config.repeat,
+            "status":self.status_message,"scan":self.library.message,"bit":self.opts.bit_perfect,
+            "volumeMode":self.playback.as_ref().map(|p|p.volume_mode().label()),
+            "eq":self.eq_enabled(),"band":self.eq_band,
+            "queueSize":self.queue.len(),"selection":self.queue_selected
+        })
     }
     pub fn request(&mut self, v: Value) -> Result<Value> {
         let text = || string(&v, "text");

@@ -62,7 +62,7 @@ impl Default for Config {
             lastfm: false,
             listenbrainz: false,
             discord: false,
-            theme: "system".into(),
+            theme: "dark".into(),
             material: "mica".into(),
             transparency: 0.65,
             eq: Settings::default(),
