@@ -11,25 +11,10 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 pub fn init(hwnd: usize) -> Result<App> {
-    let mut cfg = Config::read()?;
-    cfg.bit_perfect=false;
-    cfg.volume=0.72;
-    cfg.theme="dark".into();
-    cfg.device=Some("demo".into());
-    let mut app = App::new(Player::new(Box::new(crate::null_sink::Sink)), cfg.options(), vec![]);
+    let cfg = Config::read()?;
+    let mut app = App::new(Player::with_default_backend()?, cfg.options(), vec![]);
     app.attach(cfg, true)?;
     app.browser.close();
-    if let Some(db)=&app.state.db {
-        let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as i64;
-        let albums=[("Luz del Norte","Bosque de niebla"),("Marea Azul","Latitudes"),("Elia Sol","Umbral")];
-        for i in 0..30 {
-            if i==8||i==17||i==22{continue}
-            for j in 0..(3+(i*i*3+i*5+7)%22) {
-                let (artist,album)=albums[((i+j)%3) as usize];
-                db.listen(now-i*86400000-j*245000,212000,&format!("demo-{i}-{j}"),artist,album)?;
-            }
-        }
-    }
     if hwnd != 0 {
         app.attach_system(Some(hwnd as *mut _));
     }
