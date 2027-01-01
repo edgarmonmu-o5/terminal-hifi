@@ -31,7 +31,7 @@ for i,(artist,album,single,genre) in enumerate(albums):
             length=184+(i*19+j*31)%104
             if j==0 and i in (0,1,2,3):
                 f.write(pink)
-                f.write(np.zeros((rate*49,2)))
+                for k in range(49): f.write(pink)
                 for k in range(47):
                     f.write(pink)
                 f.write(np.zeros((rate*(length-97),2)))
