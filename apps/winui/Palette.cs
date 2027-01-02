@@ -94,6 +94,7 @@ public sealed partial class MainWindow
         deckGlass.Color=Paint(barColor,(navy?178:244)-transparency*(navy?110:142));
         edges.Color=Paint(dark?colors.Highlight:colors.Canvas,42);
         Accent.Color=Paint(dark?colors.Highlight:colors.Canvas);
+        Play.Foreground=Brush(dark?Colors.Black:Colors.White);
         if(AppWindowTitleBar.IsCustomizationSupported()){
             var title=AppWindow.TitleBar;
             title.ButtonBackgroundColor=Colors.Transparent;

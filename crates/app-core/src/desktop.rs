@@ -11,25 +11,19 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 pub fn init(hwnd: usize) -> Result<App> {
-    let mut cfg = Config::read()?;
-    cfg.bit_perfect=false;
-    cfg.volume=0.72;
-    cfg.theme="dark".into();
-    cfg.device=Some("demo".into());
-    let mut app = App::new(Player::new(Box::new(crate::null_sink::Sink)), cfg.options(), vec![]);
+    let cfg = Config::read()?;
+    let mut app = App::new(Player::with_default_backend()?, cfg.options(), vec![]);
+    #[cfg(windows)]
+    {
+        app.opts.system_output = true;
+        app.opts.bit_perfect = cfg
+            .winui_bit_perfect
+            .unwrap_or(cfg.bit_perfect && cfg.device.is_some());
+        app.opts.allow_resample_fallback = !app.opts.bit_perfect;
+        app.watch_device();
+    }
     app.attach(cfg, true)?;
     app.browser.close();
-    if let Some(db)=&app.state.db {
-        let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as i64;
-        let albums=[("Luz del Norte","Bosque de niebla"),("Marea Azul","Latitudes"),("Elia Sol","Umbral")];
-        for i in 0..363 {
-            if i%18==8||i%11==6||i%9==5{continue}
-            for j in 0..(3+(i*i*3+i*5+7)%19) {
-                let (artist,album)=albums[((i+j)%3) as usize];
-                db.listen(now-i*86400000-j*245000,212000,&format!("demo-{i}-{j}"),artist,album)?;
-            }
-        }
-    }
     if hwnd != 0 {
         app.attach_system(Some(hwnd as *mut _));
     }
@@ -88,7 +82,25 @@ pub fn query(v: &Value) -> Result<Value> {
             if !file.exists() {
                 let size = if v["large"] == true { 1024 } else { 240 };
                 let img = image::load_from_memory(&bytes)?.thumbnail(size, size);
-                img.save(&file)?;
+                // The shelf, song list and history can request the same cover
+                // concurrently. Never hand WinUI a partially written PNG.
+                use std::sync::atomic::{AtomicU64, Ordering};
+                static NEXT: AtomicU64 = AtomicU64::new(0);
+                let temp = file.with_extension(format!(
+                    "{}-{}.tmp.png",
+                    std::process::id(),
+                    NEXT.fetch_add(1, Ordering::Relaxed)
+                ));
+                if let Err(e) = img.save(&temp) {
+                    let _ = std::fs::remove_file(&temp);
+                    return Err(e.into());
+                }
+                if let Err(e) = std::fs::rename(&temp, &file) {
+                    let _ = std::fs::remove_file(&temp);
+                    if !file.is_file() {
+                        return Err(e.into());
+                    }
+                }
             }
             json!(windows_path(&file))
         }
@@ -286,7 +298,10 @@ impl App {
 
             "config" => {
                 self.state.config.capture(&self.opts);
-                return Ok(serde_json::to_value(&self.state.config)?);
+                // Expose this window's live choice without overwriting the TUI preference.
+                let mut value = serde_json::to_value(&self.state.config)?;
+                value["bit_perfect"] = json!(self.opts.bit_perfect);
+                return Ok(value);
             }
             "queue" => return Ok(json!(self.queue)),
             "history" => return Ok(json!(self.state.history)),

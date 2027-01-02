@@ -27,6 +27,7 @@ public sealed partial class MainWindow
     static string N(double d)=>d.ToString("0.###",CultureInfo.InvariantCulture);
     static StackPanel Line(params UIElement[] items){var r=Horizontal();foreach(var c in items)r.Children.Add(c);return r;}
     static ScrollViewer Pan(UIElement child)=>new(){Content=child,HorizontalScrollMode=ScrollMode.Enabled,HorizontalScrollBarVisibility=ScrollBarVisibility.Auto,VerticalScrollMode=ScrollMode.Disabled,VerticalScrollBarVisibility=ScrollBarVisibility.Disabled};
+    Action? syncOutputControls;
     void Output(StackPanel sheet){
         var devices=new List<JsonElement>();
         try { devices.AddRange(Core.Get("devices").EnumerateArray()); }
@@ -34,14 +35,28 @@ public sealed partial class MainWindow
         int active=devices.FindIndex(d=>d.S("id")==config.S("device"))+1;
         var selector=Choice(devices.Select(d=>d.S("name")).Prepend("Automático · seguir a Windows"),active);
         var toggle=new ToggleSwitch{OnContent="Bit-Perfect solicitado",OffContent="Automático · DSP de 64 bits",IsOn=config.B("bit_perfect")};
+        // Keep the settings view in sync with a hot-plug or an exclusive
+        // fallback. Programmatic updates must not send device commands.
+        bool syncing=false;
+        syncOutputControls=()=>{
+            syncing=true;
+            try{
+                var id=state.S("device");
+                if(id=="")selector.SelectedIndex=0;
+                else if(selector.SelectedIndex<=0||devices[selector.SelectedIndex-1].S("id")!=id)
+                    selector.SelectedIndex=devices.FindIndex(d=>d.S("id")==id)+1;
+                toggle.IsOn=state.B("bit");
+            }finally{syncing=false;}
+        };
         selector.SelectionChanged+=(_,_)=>{
+            if(syncing)return;
             int i=selector.SelectedIndex;
             if(i>=0&&Run(new{op="device",text=i==0?"":devices[i-1].S("id")})){
                 state=Core.Get("state");
-                toggle.IsOn=state.B("bit");
+                syncOutputControls?.Invoke();
             }
         };
-        toggle.Toggled+=(_,_)=>{if(toggle.IsOn!=Core.Get("state").B("bit"))ChangeBit();};
+        toggle.Toggled+=(_,_)=>{if(!syncing)ChangeBit();};
         Section(sheet,"Dispositivo de salida",Pan(Line(selector,ButtonFor("Ruta de señal",Signal))),toggle,Label("En automático se utiliza la salida de Windows, incluidos audífonos Bluetooth. Activa Bit-Perfect para solicitar acceso exclusivo. El distintivo verde confirma la ruta.",13));
     }
     void Audio(){
@@ -120,6 +135,7 @@ public sealed partial class MainWindow
         Section(sheet,"Reproducción y atajos",Label("Espacio   Reproducir o pausar      N / P   Siguiente / anterior\n← / →   Saltar 5 segundos      + / = / −   Volumen      M   Silencio\n↑ ↓ o K / J   Navegar por la cola      Re Pág / Av Pág   Saltar diez filas\nInicio / Fin   Extremos      Enter   Abrir o reproducir selección\nB   Bit-Perfect o DSP      R   Cambiar ReplayGain      A   Analizar pista\nT   Eventos o sondeo WASAPI      E   Ecualizador      F11   Pantalla completa\nF12   Abrir o cerrar el álbum      Q o Ctrl+C   Salir      Esc   Volver o salir desde Inicio\nLa portada determina el color del fondo y de la barra. Sin letra se centra la portada. El menú de tres puntos incluye el espectro y la ruta de señal. Los atajos se suspenden al escribir. Haz clic fuera del campo para volver a usarlos."));
         Section(sheet,"Explorador y paleta",Label("O o Tab abre o cierra el explorador. Usa 1 Música, 2 Escritorio, 3 Descargas, 4 carpeta actual y 5 unidades. G permite escribir una ruta y / filtra. ← o Retroceso sube un nivel. → o Enter abre. P o Espacio reproduce y E encola.\n\nL abre canciones. F2 abre la paleta. Prueba :help, :scan, :new Viaje, :new-collection Favoritos, :genre Rock y :stats. Usa los números mostrados en :search texto para :add 1 12, :assign 3 Favoritos o :play-next 12."));
         Section(sheet,"Biblioteca, género y estadísticas",Label("Agrega carpetas en Configuración. Cada minuto se buscan cambios. En Carpetas abre una raíz y pulsa + Carpeta para crear un directorio real. Colecciones agrupa álbumes sin mover archivos. En Playlists crea, renombra o elimina listas, agrega álbumes o canciones y cambia su orden. M3U y M3U8 admiten rutas locales. El buscador omite acentos y busca título, artista, álbum, género, colección, carpeta, año, formato, frecuencia y bits.\n\nLas hojas CUE dividen un archivo por INDEX 01. Coloca un .lrc del mismo nombre junto al audio. Haz clic en la portada para ver las letras. Inicio registra tiempo, pistas y días locales. En el calendario cada columna es una semana. Un cuadro vacío indica un día sin música. El tono se oscurece al escuchar más. La racha incluye días consecutivos hasta hoy o ayer. El historial se guarda en library.sqlite3. Se recupera en pausa la última sesión."));
+        Section(sheet,"Volumen, Bluetooth y apariencia",Label("En Salida elige Automático para seguir el dispositivo predeterminado de Windows. El volumen es el de esa salida, incluso al detener la música. El botón Bit-Perfect bajo la portada solicita acceso exclusivo. Si el dispositivo lo rechaza, la reproducción vuelve al modo compartido. Con un DAC sin control físico, desactiva Bit-Perfect para ajustar el volumen.\n\nEn Configuración elige Oscuro y guarda las preferencias para atenuar el fondo sin perder los colores del álbum."));
         Section(sheet,"Cola y control remoto",Label("Haz clic derecho en una pista o un álbum para añadirlo a la cola, reproducirlo después o guardarlo en una lista. Arrastra filas en la vista completa de la cola. Mezcla por pista o álbum. Repite una pista o toda la cola. F2 admite :shuffle album 42 y :repeat all. En otra terminal usa terminal-hifi.exe --remote status, play, pause, stop, next, prev, queue, history, lyrics o search seguido de un texto. Los controles multimedia de Windows utilizan SMTC."));
         Section(sheet,"Ruta de señal y DSP",Label("Pulsa el distintivo del reproductor para ver origen, decodificación, procesamiento y salida. El verde confirma Bit-Perfect. WASAPI puede enviar DoP, que transporta DSD dentro de tramas PCM. ASIO nativo requiere un controlador compatible con DSD de 1 bit. La conversión a PCM permite aplicar efectos.\n\nE abre 15 bandas. ← → elige banda, ↑ ↓ cambia 0.5 dB, X alterna bypass y 0 restablece la curva. Reduce el preamp antes de realzar. Q controla el ancho. PEQ admite 20 filtros de pico o estante. Importa perfiles AutoEq / APO de texto paramétrico. Guarda presets y compara A/B con nivel aproximado. FIR acepta impulsos WAV de hasta 65 536 muestras a la frecuencia de salida. Crossfeed mezcla parte del canal opuesto. ReplayGain iguala volumen por pista o álbum. La protección reduce picos."));
         Section(sheet,"Privacidad y formatos",Label("El uso local no requiere cuenta. Para Last.fm configura LASTFM_API_KEY, LASTFM_SECRET y LASTFM_SESSION. ListenBrainz usa LISTENBRAINZ_TOKEN y Discord usa DISCORD_CLIENT_ID. Last.fm y ListenBrainz requieren curl. Para Opus, DST y WavPack instala FFmpeg y ffprobe, y para WavPack DSD también wvunpack. Las preferencias se guardan en %APPDATA%\\TerminalHiFi y el catálogo en %LOCALAPPDATA%\\TerminalHiFi."));

@@ -153,8 +153,9 @@ impl Config {
         self.impulse = o.impulse.clone();
         if o.system_output {
             self.winui_bit_perfect = Some(o.bit_perfect);
+        } else {
+            self.bit_perfect = o.bit_perfect;
         }
-        self.bit_perfect = o.bit_perfect;
         self.volume = o.software_volume;
         self.muted = o.muted;
         self.protect = o.prevent_clipping;

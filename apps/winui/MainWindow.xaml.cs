@@ -94,7 +94,20 @@ public sealed partial class MainWindow : Window
     {
         try{
             var home=Environment.GetEnvironmentVariable("THFI_HOME")!;
-            await Shoot();
+            var music=Directory.CreateDirectory(Path.Combine(home,"Música")).FullName;
+            Core.Cmd("root "+music);
+            Core.Cmd("mkdir "+Path.Combine(music,"Prueba 01"));
+            Core.Cmd("new Prueba");
+            Core.Cmd("new-collection Colección");
+            if(!Directory.Exists(Path.Combine(music,"Prueba 01"))||
+                (await Core.Query(new{op="lists"})).GetArrayLength()!=1||
+                (await Core.Query(new{op="collections"})).GetArrayLength()!=1)
+                throw new InvalidOperationException("Error de organización");
+            foreach(var name in pages.Concat(new[]{"Configuración","Ayuda","Reproducción","Paleta"})){
+                App.Trace(name);Go(name);await openingPage;await Task.Delay(220);
+                if(!Core.Poll(frame))throw new InvalidOperationException("Telemetría");
+            }
+            await CheckAppearance();
             File.WriteAllText(Path.Combine(home,"smoke.ok"),"ABI 1");
         }catch(Exception e){App.Log(e);}
         Close();
@@ -172,6 +185,7 @@ public sealed partial class MainWindow : Window
         Format.Text=state.S("format");Clock.Text=Core.Clock(frame[68]);Duration.Text=Core.Clock(frame[69]);
         Play.Content=frame[70]==2?"\uE769":"\uE768";Mute.Content=frame[72]==1?"\uE74F":"\uE767";
         SyncVolume();
+        syncOutputControls?.Invoke();
         RefreshSide();
         string shuffle=state.S("shuffle"),repeat=state.S("repeat");
         Mix.Opacity=shuffle=="off"?.52:1;Loop.Opacity=repeat=="off"?.52:1;
