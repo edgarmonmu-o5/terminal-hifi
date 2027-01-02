@@ -42,6 +42,9 @@ struct RgAnalysisJob {
 
 /// Estado reactivo de la TUI.
 pub struct App {
+    pub(crate) queue_revision: u64,
+    #[cfg(windows)]
+    pub(crate) output: crate::output::Output,
     pub(crate) listening: crate::stats::Listening,
     pub presence: crate::social::Presence,
     pub system: crate::system::System,
@@ -96,6 +99,9 @@ impl App {
         }
 
         Self {
+            #[cfg(windows)]
+            output: Default::default(),
+            queue_revision: 0,
             presence: Default::default(),
             listening: Default::default(),
             system: Default::default(),
@@ -248,7 +254,17 @@ impl App {
         self.count_audio(true);
         self.play_current(index);
     }
-    fn play_current(&mut self, index: usize) {
+    pub(crate) fn windows_endpoint(&self) -> bool {
+        self.opts.system_output
+            && !self
+                .opts
+                .device
+                .as_deref()
+                .is_some_and(|d| d.starts_with("asio:"))
+    }
+    pub(crate) fn play_current(&mut self, index: usize) {
+        #[cfg(windows)]
+        self.cancel_retry();
         if let Some(pb) = self.playback.take() {
             let _ = pb.stop();
         }
@@ -274,7 +290,27 @@ impl App {
         // más cortas que el prellenado inicial.
         self.opts.source = Some(self.queue[index].source.clone());
         self.opts.sequence = self.future();
-        let opened = self.player.play_file(&path, &self.opts);
+        let mut opened = self.player.play_file(&path, &self.opts);
+        let output_failed = |r: &audio_core::Result<Playback>| {
+            matches!(
+                r,
+                Err(audio_core::AudioError::UnsupportedFormat { .. }
+                    | audio_core::AudioError::DeviceInUse
+                    | audio_core::AudioError::ExclusiveNotAllowed
+                    | audio_core::AudioError::Backend(_)
+                    | audio_core::AudioError::DeviceNotFound(_)
+                    | audio_core::AudioError::StreamFailed(_))
+            )
+        };
+        if self.windows_endpoint() && self.opts.bit_perfect && output_failed(&opened) {
+            self.opts.bit_perfect = false;
+            self.opts.allow_resample_fallback = true;
+            opened = self.player.play_file(&path, &self.opts);
+        }
+        #[cfg(windows)]
+        if output_failed(&opened) {
+            self.retry_output();
+        }
         self.opts.source = None;
         self.opts.sequence.clear();
         self.opts.start_seconds = 0.0;
@@ -293,7 +329,9 @@ impl App {
                 let neg = pb.negotiated();
                 self.status_message = format!(
                     "{} · {} Hz · {:?} · buffer {} frames",
-                    if neg.device_name.starts_with("ASIO · ") {
+                    if self.windows_endpoint() && !neg.exclusive {
+                        "WASAPI compartido"
+                    } else if neg.device_name.starts_with("ASIO · ") {
                         &neg.device_name
                     } else {
                         self.player.backend_name()
@@ -318,6 +356,8 @@ impl App {
         self.count_audio(false);
         self.poll_library();
         self.poll_system();
+        #[cfg(windows)]
+        self.poll_output();
         self.poll_presence();
         if self.state.db.is_some()
             && self.state.last_save.elapsed().as_secs() >= 5
@@ -436,7 +476,7 @@ impl App {
         {
             let paused = pb.toggle_pause();
             self.status_message = if paused {
-                String::from("En pausa (flujo exclusivo retenido)")
+                String::from("En pausa")
             } else {
                 String::from("Reproduciendo")
             };
@@ -483,6 +523,16 @@ impl App {
 
     /// Ajusta volumen (`+ / -`), respetando volumen por hardware DAC o bloqueo Bit-Perfect.
     pub fn adjust_volume(&mut self, delta: f32) {
+        #[cfg(windows)]
+        if let Some(level) = self.endpoint_level()
+            && self.write_level((level + delta).clamp(0., 1.))
+        {
+            return;
+        }
+        if self.playback.as_ref().is_none_or(Playback::is_finished) {
+            self.opts.software_volume = (self.opts.software_volume + delta).clamp(0., 1.);
+            return;
+        }
         if let Some(pb) = self.playback.as_mut() {
             let target = (pb.volume() + delta).clamp(0.0, 1.0);
             match pb.set_volume(target) {
@@ -502,6 +552,16 @@ impl App {
 
     /// Silencio inmediato a la salida, también en DoP y con audio ya en cola.
     pub fn toggle_mute(&mut self) {
+        #[cfg(windows)]
+        if self.endpoint_muted() && self.windows_endpoint() {
+            self.unmute_endpoint();
+            if !self.opts.muted && !self.endpoint_muted() {
+                return;
+            }
+        }
+        if self.playback.is_none() {
+            self.opts.muted = !self.opts.muted;
+        }
         if let Some(pb) = self.playback.as_mut() {
             self.opts.muted = pb.toggle_mute();
             self.status_message = if self.opts.muted {
@@ -515,11 +575,10 @@ impl App {
 
     pub(crate) fn reopen(&mut self) {
         if let Some(pb) = self.playback.as_ref() {
-            self.opts.start_seconds = if pb.is_finished() {
-                0.0
-            } else {
-                pb.position_secs()
-            };
+            if pb.is_finished() && !pb.device_lost() {
+                return;
+            }
+            self.opts.start_seconds = pb.position_secs();
             self.opts.start_paused = pb.is_paused();
             self.count_audio(false);
             self.listening.restart_counter();
@@ -923,6 +982,50 @@ mod tests {
     }
 
     #[test]
+    fn desktop_idle_volume_and_mute_survive_telemetry() {
+        let mut app = App::new(
+            Player::new(Box::new(DummyBackend)),
+            Default::default(),
+            vec![],
+        );
+        app.request(serde_json::json!({"op":"volume","value":0.32}))
+            .unwrap();
+        app.request(serde_json::json!({"op":"mute"})).unwrap();
+        let mut frame = [0.; 76];
+        app.telemetry(&mut frame);
+        assert!((frame[71] - 0.32).abs() < 0.001);
+        assert_eq!((frame[70], frame[72]), (0., 1.));
+    }
+    #[test]
+    fn album_next_inserts_once_in_order_and_preserves_stream() {
+        let path = write_test_wav(48000, 48000);
+        let (mut a, sink) = session(vec![path.clone(), path.clone()], false);
+        let entries = |ids: &[i64]| {
+            ids.iter()
+                .map(|id| music_library::Track {
+                    id: *id,
+                    source: path.clone().into(),
+                    available: *id > 0,
+                    ..Default::default()
+                })
+                .collect()
+        };
+        let prior = sink.lock().unwrap().as_ref().unwrap().shared.clone();
+        a.queue_tracks(entries(&[6, -1, 7]), true).unwrap();
+        a.queue_tracks(entries(&[10, 11]), false).unwrap();
+        assert_eq!(
+            a.queue.iter().map(|q| q.track).collect::<Vec<_>>(),
+            [0, 6, 7, 0, 10, 11]
+        );
+        assert!(Arc::ptr_eq(
+            &prior,
+            &sink.lock().unwrap().as_ref().unwrap().shared
+        ));
+        assert_eq!(a.current_idx, 0);
+        drop(a);
+        let _ = std::fs::remove_file(path);
+    }
+    #[test]
     fn starts_with_empty_inputs_opening_browser_and_enqueues_tracks() {
         let wav = write_test_wav(48_000, 4_800);
         let player = Player::new(Box::new(DummyBackend));
@@ -1000,6 +1103,9 @@ mod tests {
             r: &StreamRequest,
             src: RenderSource,
         ) -> AudioResult<Box<dyn OutputStream>> {
+            if r.device.as_deref() == Some("shared-only") && !r.shared_mode {
+                return Err(AudioError::ExclusiveNotAllowed);
+            }
             *self.0.lock().unwrap() = Some(src);
             Ok(Box::new(ManualStream(
                 self.0.clone(),
@@ -1007,8 +1113,8 @@ mod tests {
                     sample_rate: r.format.sample_rate,
                     channels: r.format.channels,
                     container: audio_core::ContainerFormat::S32,
-                    bit_perfect: true,
-                    exclusive: true,
+                    bit_perfect: !r.shared_mode,
+                    exclusive: !r.shared_mode,
                     timing_mode: r.timing_mode,
                     hardware_volume_supported: false,
                     buffer_frames: 128,
@@ -1031,6 +1137,124 @@ mod tests {
         }
     }
 
+    #[test]
+    fn windows_automatic_mode_preserves_terminal_preference() {
+        let mut app = App::new(
+            Player::new(Box::new(DummyBackend)),
+            PlaybackOptions {
+                system_output: true,
+                bit_perfect: false,
+                ..Default::default()
+            },
+            vec![],
+        );
+        let current = app.request(serde_json::json!({"op":"config"})).unwrap();
+        assert_eq!(current["bit_perfect"], false);
+        assert_eq!(app.state.config.winui_bit_perfect, Some(false));
+        assert!(app.state.config.options().bit_perfect);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_default_handoff_preserves_time_pause_and_queue() {
+        use audio_core::backend::wasapi::endpoint::Reading;
+        let path = write_test_wav(48000, 48000);
+        let (mut app, sink) = session(vec![path.clone()], true);
+        app.opts.system_output = true;
+        let report = |id: &str, level| Reading {
+            id: id.into(),
+            level: Some(level),
+            muted: false,
+            hardware: false,
+            fallback: false,
+        };
+        app.observe_output(report("speakers", 0.28));
+        let _ = read(&sink, 4800);
+        let before = app.playback.as_ref().unwrap();
+        before.pause();
+        let position = before.position_secs();
+        let entry = app.queue[0].source.entry;
+        let old = sink.lock().unwrap().as_ref().unwrap().shared.clone();
+        app.observe_output(report("speakers", 0.65));
+        assert!(Arc::ptr_eq(
+            &old,
+            &sink.lock().unwrap().as_ref().unwrap().shared
+        ));
+        app.observe_output(report("headset", 0.45));
+        assert!(!Arc::ptr_eq(
+            &old,
+            &sink.lock().unwrap().as_ref().unwrap().shared
+        ));
+        let after = app.playback.as_ref().unwrap();
+        assert!(after.is_paused() && !after.negotiated().exclusive);
+        assert!((after.position_secs() - position).abs() < 0.005);
+        assert_eq!(app.endpoint_level(), Some(0.45));
+        assert_eq!(app.queue[app.current_idx].source.entry, entry);
+        drop(app);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn shared_only_output_reopens_on_pcm_keeps_pause_and_never_reports_bit_perfect() {
+        let path = write_test_wav(48000, 48000);
+        let sink = Arc::new(std::sync::Mutex::new(None));
+        let mut app = App::new(
+            Player::new(Box::new(ManualBackend(sink.clone()))),
+            PlaybackOptions {
+                system_output: true,
+                device: Some("shared-only".into()),
+                bit_perfect: true,
+                software_volume: 0.23,
+                ..Default::default()
+            },
+            vec![path.clone()],
+        );
+        app.start_track(0);
+        assert!(!app.opts.bit_perfect);
+        let _ = read(&sink, 4800);
+        let p = app.playback.as_ref().unwrap();
+        assert!(!p.negotiated().exclusive && !p.signal_path().bit_perfect_verified);
+        assert_eq!(p.volume(), 1.0);
+        p.pause();
+        let position = p.position_secs();
+        assert!(position >= 0.09);
+        app.toggle_bit_perfect();
+        let p = app.playback.as_ref().unwrap();
+        assert!(p.is_paused() && !p.negotiated().exclusive);
+        assert!((p.position_secs() - position).abs() < 0.005);
+        drop(app);
+        let _ = fs::remove_file(path);
+    }
+    #[cfg(windows)]
+    #[test]
+    fn windows_endpoint_keys_and_reconnect_update_telemetry_without_a_dac() {
+        use audio_core::backend::wasapi::endpoint::Reading;
+        let mut app = App::new(
+            Player::new(Box::new(DummyBackend)),
+            PlaybackOptions {
+                system_output: true,
+                ..Default::default()
+            },
+            vec![],
+        );
+        let mut frame = [0.; 76];
+        for (id, level, muted) in [
+            ("speakers", 0.5, false),
+            ("speakers", 0.85, true),
+            ("headset", 0.33, false),
+        ] {
+            app.observe_output(Reading {
+                id: id.into(),
+                level: Some(level),
+                muted,
+                hardware: false,
+                fallback: false,
+            });
+            app.telemetry(&mut frame);
+            assert_eq!((frame[71], frame[72]), (level, muted as u8 as f32));
+        }
+        assert!(!app.opts.bit_perfect);
+    }
     fn session(paths: Vec<PathBuf>, bit_perfect: bool) -> (App, Sink) {
         let sink = Arc::new(std::sync::Mutex::new(None));
         let mut app = App::new(

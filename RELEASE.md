@@ -1,8 +1,17 @@
-# Terminal Hi-Fi 0.17.1 · Versión de prueba
+# Terminal Hi-Fi 0.18.0 · Versión de prueba
 
-## Novedades de la vista de álbum
+## Novedades
 
-- La barra de reproducción, el fondo y el panel de biblioteca adoptan los colores de la portada. La pausa mantiene la paleta. Al detener la música o cuando falta la imagen, el tema predeterminado vuelve al azul marino con texto blanco.
+- La ventana ahora reúne la navegación, la biblioteca y el reproductor en tres paneles. En ventanas pequeñas el menú se contrae y los controles pasan abajo.
+- En **Salida → Automático** se sigue la salida que Windows tenga seleccionada. Al conectar audífonos Bluetooth revisa que Windows los use como salida. El volumen se sincroniza con el nivel general del dispositivo incluso sin una pista abierta. Cambiarlo afecta a las demás aplicaciones en esa salida. El silencio del reproductor sigue disponible.
+- El botón **Bit-Perfect** solicita salida exclusiva. Si el dispositivo la rechaza, la ventana reintenta con PCM compartido y el indicador se actualiza. En exclusivo sin control físico, desactiva Bit-Perfect para recuperar el deslizador. Antes de activar un DAC exclusivo comprueba el nivel en el amplificador.
+- Usa el clic derecho sobre una pista o un álbum para agregarlo al final de la cola o reproducirlo a continuación. Las opciones de edición de playlists también están en el menú contextual.
+- **Inicio → Memoria musical** muestra tiempo, reproducciones, artistas y un calendario de 53 semanas. Los cuadros vacíos indican días sin escucha. Los tonos oscuros representan sesiones más largas.
+- **Configuración → Apariencia → Oscuro** mantiene los tonos del álbum sobre un fondo más oscuro. Pulsa **Guardar preferencias**.
+
+## Vista de álbum
+
+- El reproductor, el fondo y el panel de biblioteca adoptan los colores de la portada. La pausa mantiene la paleta. Al detener la música o cuando falta la imagen, el tema predeterminado vuelve al azul marino con texto blanco.
 - Si ya usabas el tema claro o el del sistema, selecciona **Configuración → Apariencia → Azul marino**. Conservas los ajustes de Mica, Acrylic y transparencia. El efecto del escritorio depende de que Windows permita transparencias.
 - Pulsa la portada para ampliarla. Si la pista no tiene letra, la imagen queda centrada. Si tiene letra, usa el icono de letras para mostrarla u ocultarla.
 - Pulsa **…** para acceder al espectro, al DSP y a la ruta de señal. La pequeña barra superior o **F12** cierran la vista. **F11** alterna la pantalla completa.
@@ -17,7 +26,7 @@
 ## La ventana WinUI 3
 
 - **Inicio** muestra días activos, racha, tiempo por día, artistas y álbumes más escuchados. El registro está disponible desde la versión 0.17.0 y se guarda localmente. Se cuentan los cuadros reproducidos, se excluyen pausas y saltos y se divide el tiempo al cruzar la medianoche.
-- **Carpetas → una raíz → + Carpeta** crea un directorio real. **Colecciones → + Colección** crea una agrupación lógica. En Canciones, selecciona una pista y usa **+ Colección** para asociar el álbum completo.
+- **Carpetas → una raíz → + Carpeta** crea un directorio real. **Colecciones → + Colección** crea una agrupación lógica. En Canciones, haz clic derecho en una pista y usa **Asignar álbum a colección** para asociar el álbum completo.
 - Crea una lista en **Playlists → + Playlist**. En Canciones puedes añadir una pista o su álbum. Abre la lista para editar su orden. La cola permite arrastrar las filas.
 - Haz clic en la portada o pulsa **F12** para ampliar la vista. **F11** alterna la pantalla completa. Win2D dibuja el espectro de izquierda a derecha, de graves a agudos. La vista de la terminal conserva su diseño.
 - Abre **Configuración → Ayuda** para ver los atajos y el uso de los paneles.
@@ -63,7 +72,7 @@ El importador lee perfiles paramétricos AutoEq y Equalizer APO con Preamp y Fil
 - Opus, WavPack PCM y DFF con DST requieren ffmpeg y ffprobe en PATH. Para WavPack DSD instala también wvunpack. Estos programas no vienen en el ZIP. DST y WavPack DSD se convierten a PCM. Para DSF y DFF sin compresión sigue disponible DoP con un DAC compatible.
 - En Linux usa `terminal-hifi --device hw:0,0` para la salida directa. Para compartir el dispositivo usa `--dsp --device pipewire` o `--dsp --device pulse` con el complemento ALSA instalado. Estas salidas se marcan como compartidas y sin Bit-Perfect. Para DSD compartido añade `--dsd-pcm`.
 - Para ASIO, instala el controlador x64 del fabricante del DAC. Elige **Audio y DSP → ASIO · nombre del controlador**. Desde la terminal consulta `--list-devices` y usa `--device "asio:Nombre"` con el ID exacto.
-- Prueba primero un PCM y después un DSF o DFF sin compresión en modo Bit-Perfect. Pulsa el indicador de la barra y comprueba la ruta y la frecuencia en el DAC. La salida ASIO admite PCM entero de 16, 24, 24 en 32 y 32 bits en orden little-endian y DSD nativo en bytes LSB o MSB. Se rechaza una negociación incompatible. Para usar DoP selecciona WASAPI. Los efectos DSP requieren conversión a PCM.
+- Prueba primero un PCM y después un DSF o DFF sin compresión en modo Bit-Perfect. Pulsa el distintivo del reproductor y comprueba la ruta y la frecuencia en el DAC. La salida ASIO admite PCM entero de 16, 24, 24 en 32 y 32 bits en orden little-endian y DSD nativo en bytes LSB o MSB. Se rechaza una negociación incompatible. Para usar DoP selecciona WASAPI. Los efectos DSP requieren conversión a PCM.
 - El controlador físico debe confirmar la frecuencia y el formato. Comprueba también pausa, búsqueda, cambio de pista y desconexión. Todavía falta validar este recorrido en hardware.
 
 ## Sesión y privacidad

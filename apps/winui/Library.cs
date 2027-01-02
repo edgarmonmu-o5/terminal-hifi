@@ -15,7 +15,12 @@ public sealed class MusicRow : INotifyPropertyChanged
     public string End{get;init;}="";
     public string Glyph{get;init;}="\uE8D6";
     public string File{get;init;}="";
-    public int Id,Album;
+    public int Id,Album,Track;
+    public string Kind{get;init;}="";
+    public string Artist{get;init;}="";
+    public string Technical{get;init;}="";
+    public string AlbumName{get;init;}="";
+    public string Entry{get;init;}="";
     public Action? Open;
     internal bool Loading;
     BitmapImage? image;
@@ -45,7 +50,7 @@ public sealed partial class MainWindow
     {
         var inner=Stack();inner.Children.Add(Label(title,18,true));
         foreach(var c in children)inner.Children.Add(c);
-        parent.Children.Add(new Border{CornerRadius=new CornerRadius(14),Background=Brush(Ink(23,132,148,150)),Padding=new Thickness(18),Child=inner});
+        parent.Children.Add(new Border{CornerRadius=new CornerRadius(14),BorderThickness=new Thickness(1),BorderBrush=Brush(Ink(42,173,188,210)),Background=Brush(Ink(22,148,166,192)),Padding=new Thickness(18),Child=inner});
     }
     StackPanel Sheet()
     {
@@ -80,11 +85,8 @@ public sealed partial class MainWindow
         ListViewBase view=tiles?new GridView():new ListView();
         list=view;view.ItemsSource=items;view.SelectionMode=ListViewSelectionMode.Single;
         view.ItemTemplate=(DataTemplate)Root.Resources[tiles?"AlbumTile":"SongRow"];
-        view.ContainerContentChanging+=async (_,e)=>{
-            if(e.InRecycleQueue||e.Item is not MusicRow r||r.Loading||r.File=="")return;
-            r.Loading=true;r.Art=await Art(r.File);
-        };
-        view.DoubleTapped+=(_,_)=>chosen?.Open?.Invoke();
+        view.ContainerContentChanging+=LoadContainer;
+        if(!tiles)view.DoubleTapped+=(_,_)=>chosen?.Open?.Invoke();
         if(tiles){view.IsItemClickEnabled=true;view.ItemClick+=(_,e)=>((MusicRow)e.ClickedItem).Open?.Invoke();}
         if(reorder){
             view.CanReorderItems=true;view.CanDragItems=true;view.AllowDrop=true;
@@ -103,12 +105,13 @@ public sealed partial class MainWindow
         if(page!=targetPage){previous=page==""?"Inicio":page;page=targetPage;}
         if(page!="Paleta")Run(new{op="dismiss"});
         generation++;filterRevision++;
-        navSync=true;Nav.SelectedIndex=Array.IndexOf(pages,page);navSync=false;
+        navSync=true;Nav.SelectedIndex=Array.IndexOf(navPages,page);navSync=false;
         changingText=true;Search.Text=page=="Paleta"?":":"";changingText=false;
-        Search.PlaceholderText=page switch{"Paleta"=>"Escribe :help","Explorador"=>"Filtrar carpeta",_=>"Buscar música"};
+        Search.PlaceholderText=page switch{"Paleta"=>"Escribe :help","Explorador"=>"Filtrar carpeta",_=>"Buscar música, artista o álbum…"};
         Search.Visibility=page=="Reproducción"?Visibility.Collapsed:Visibility.Visible;
         Back.Visibility=page=="Inicio"?Visibility.Collapsed:Visibility.Visible;
-        Sidebar(page!="Reproducción"&&Root.ActualWidth>=940);
+        syncOutputControls=null;
+        ResetCatalog();
         Heading.Text=page;Tools.Children.Clear();list=null;lyricsKey="";
         ShowAlbum(page=="Reproducción");
         View.Children.Clear();openingPage=OpenPage(generation);
@@ -117,7 +120,7 @@ public sealed partial class MainWindow
     {
         try{
             config=Core.Get("config");
-            if(Root.ActualWidth<940&&page!="Reproducción")Tool("Menú",Menu);
+
             switch(page){
              case "Inicio":await Home(rev);break;
              case "Actividad":var activity=await Core.Query(new{op="stats"});if(rev==generation)Rows(activity.GetProperty("days").EnumerateArray().Select(x=>new MusicRow{Name=x.S("day"),Detail=x.S("tracks")+" pistas",End=Core.Clock(x.GetProperty("ms").GetDouble()/1000)}));break;
@@ -140,7 +143,7 @@ public sealed partial class MainWindow
     {
         var menu=new MenuFlyout();
         foreach(string name in pages.Append("Configuración")){var option=new MenuFlyoutItem{Text=name};option.Click+=(_,_)=>Go(name);menu.Items.Add(option);}
-        menu.ShowAt(Tools);
+        menu.ShowAt(Hamburger);
     }
     async void SearchChanged()
     {
@@ -151,7 +154,7 @@ public sealed partial class MainWindow
         await Task.Delay(170);if(revision!=filterRevision||closing)return;
         if(term.Length==0){Go(page);return;}
         try{
-            int rev=++generation;Heading.Text="Resultados";Tools.Children.Clear();list=null;
+            int rev=++generation;syncOutputControls=null;Heading.Text="Resultados";Tools.Children.Clear();list=null;ResetCatalog();
             await Catalog(rev,term);
         }catch(Exception e){Warn(e.Message);}
     }
@@ -173,7 +176,10 @@ public sealed partial class MainWindow
     static MusicRow SongRowFor(JsonElement t,Action action)
     {
         var s=t.GetProperty("source");string path=s.S("path");
-        return new MusicRow{Name=(t.B("available")?"":"× ")+(s.S("title") is {Length:>0} title?title:Path.GetFileName(path)),
+        int bits=t.I("bits"),rate=t.I("rate");
+        var technical=t.S("format").ToUpperInvariant();
+        if(bits>0&&rate>0&&rate<=768000)technical+=$" {bits}/{rate/1000.0:0.#}";
+        return new MusicRow{Kind="track",Artist=s.S("artist"),AlbumName=s.S("album"),Technical=technical,Name=(t.B("available")?"":"× ")+(s.S("title") is {Length:>0} title?title:Path.GetFileName(path)),
          Detail=string.Join("   ·   ",new[]{s.S("artist"),s.S("album"),t.S("genre"),t.S("format")}.Where(x=>x.Length>0)),
          End=Core.Clock(t.I("duration_ms")/1000d),File=path,Id=t.I("id"),Album=t.I("album_id"),Open=action};
     }
@@ -189,10 +195,9 @@ public sealed partial class MainWindow
             if(op!="search"||result.GetArrayLength()<500)break;
         }while(true);
         if(text==""&&page=="Álbumes"){
-            Rows(tracks.GroupBy(t=>t.I("album_id")).Select(g=>{
-                var t=g.First();var source=t.GetProperty("source");
-                return new MusicRow{Name=source.S("album"),Detail=t.S("album_artist")+" · "+g.Count()+" pistas",File=source.S("path"),Open=()=>{album=g.Key;Go("Álbum");}};
-            }),true);return;
+            var albums=AlbumRows(tracks,id=>{album=id;Go("Álbum");});
+            CountLabel.Text=$"{albums.Count} álbumes";
+            Rows(albums,true);return;
         }
         if(text==""&&page=="Artistas"){
             Rows(tracks.GroupBy(t=>t.GetProperty("source").S("artist")).OrderBy(g=>g.Key).Select(g=>new MusicRow{Name=g.Key.Length>0?g.Key:"Sin artista",Detail=$"{g.Count()} pistas",File=g.First().GetProperty("source").S("path"),Open=()=>{artist=g.Key;Go("Artista");}}));return;
@@ -200,22 +205,22 @@ public sealed partial class MainWindow
         if(text==""&&page=="Artista"){Heading.Text=artist;tracks.RemoveAll(t=>t.GetProperty("source").S("artist")!=artist);}
         if(op=="album"&&tracks.Count!=0)Heading.Text=tracks[0].GetProperty("source").S("album");
         if(op=="genre")Heading.Text=genre;
-        Tool("Reproducir",()=>WithRow(r=>r.Open?.Invoke()));
-        Tool("Todo",()=>{if(op=="list")Cmd($"play-list {id}");else Run(new{op="playIds",ids=tracks.Where(t=>t.B("available")).Select(t=>t.I("id"))});});
-        Tool("Siguiente",()=>WithRow(r=>Cmd($"play-next {r.Id}")));
-        Tool("+ Cola",()=>WithRow(r=>Cmd($"enqueue {r.Id}")));
-        Tool("+ Playlist",()=>WithRow(r=>AddToList(r,false)));
-        Tool("+ Álbum a lista",()=>WithRow(r=>AddToList(r,true)));
-        Tool("+ Colección",()=>WithRow(r=>Assign(r.Album)));
-        if(op=="collection")Tool("Quitar álbum",()=>WithRow(r=>RemoveAlbum(r.Album)));
-        if(op=="list"){
-            Tool("Subir",()=>MoveList(-1));Tool("Bajar",()=>MoveList(1));
-            Tool("Quitar",()=>WithRow(_=>{if(Cmd($"remove {playlist} {list!.SelectedIndex+1}"))Go("Lista");}));
+        if(page=="Canciones"&&text==""){Heading.Text="Todas las canciones";if(tracks.Count>0)AlbumShelf(tracks);}
+        CountLabel.Text=$"{tracks.Count} pistas";
+        if(tracks.Count>0){
+            void Start(bool shuffle){
+                if(shuffle&&!Cmd($"shuffle track {DateTime.UtcNow.Ticks}"))return;
+                if(op=="list")Cmd($"play-list {id}");
+                else Run(new{op="playIds",ids=tracks.Where(t=>t.B("available")).Select(t=>t.I("id"))});
+            }
+            Primary("▶   Reproducir",()=>Start(false));
+            Tool("Aleatorio",()=>Start(true));
         }
         Rows(tracks.Select((t,index)=>SongRowFor(t,()=>{
             if(op=="list")Run(new{op="list-play",list=playlist,id=index});
             else Run(new{op="playIds",ids=tracks.Skip(index).Where(x=>x.B("available")).Select(x=>x.I("id"))});
         })));
+        trackList=list as ListView;TrackLayout();
     }
     void MoveList(int dir)
     {
@@ -227,13 +232,10 @@ public sealed partial class MainWindow
         bool lists=page=="Playlists";Tool(lists?"+ Playlist":"+ Colección",()=>Prompt("Nombre","",n=>{if(Cmd((lists?"new ":"new-collection ")+n))Go(page);}));
         Tool("Abrir",()=>WithRow(r=>r.Open?.Invoke()));
         if(lists){
-            Tool("Renombrar",()=>WithRow(r=>Prompt("Nuevo nombre",r.Name,n=>{if(Cmd($"rename {r.Id} {n}"))Go(page);})));
-            Tool("Eliminar",()=>WithRow(async r=>{if(await Ask("Eliminar playlist",r.Name,"Eliminar")&&Cmd($"delete {r.Id}"))Go(page);}));
             Tool("Importar",()=>PickFile("import",".m3u",".m3u8"));
-            Tool("Exportar",()=>WithRow(r=>SaveList(r.Id)));
         }
         var data=await Core.Query(new{op=lists?"lists":"collections"});if(rev!=generation)return;
-        Rows(data.EnumerateArray().Select(x=>new MusicRow{Name=x[1].ToString(),Id=x[0].GetInt32(),Glyph=lists?"\uE8FD":"\uE8B7",Open=()=>{
+        Rows(data.EnumerateArray().Select(x=>new MusicRow{Kind=lists?"playlist":"collection",Name=x[1].ToString(),Id=x[0].GetInt32(),Glyph=lists?"\uE8FD":"\uE8B7",Open=()=>{
             if(lists){playlist=x[0].GetInt32();Go("Lista");}else{collection=x[0].GetInt32();Go("Colección");}
         }}));
     }
@@ -302,7 +304,7 @@ public sealed partial class MainWindow
             if(name.IndexOfAny(Path.GetInvalidFileNameChars())>=0||name is "." or ".."){Warn("Nombre inválido");return;}
             if(Cmd("mkdir "+Path.Combine(browse,name)))OpenFolder(browse);
         }));
-        Tool("Reproducir",()=>BrowserPlay(false));Tool("+ Cola",()=>BrowserPlay(true));
+        Tool("Reproducir",()=>BrowserPlay(false));
         Tool("Ir a…",GotoPath);LoadFolder(Core.Call(new{op="browser",text=folder}));
     }
     void GotoPath()=>Prompt("Ir a una ruta",browse,OpenFolder);
@@ -316,7 +318,7 @@ public sealed partial class MainWindow
     {
         Rows(browserItems.Where(b=>b.S("name").Contains(Search.Text,StringComparison.CurrentCultureIgnoreCase)).Select(b=>{
             string p=b.S("path");bool dir=b.S("kind")!="AudioFile";
-            return new MusicRow{Name=b.S("name"),End=b.S("detail"),File=dir?"":p,Glyph=dir?"\uE8B7":"\uE8D6",Detail=p,Open=()=>{
+            return new MusicRow{Kind="file",Name=b.S("name"),End=b.S("detail"),File=dir?"":p,Glyph=dir?"\uE8B7":"\uE8D6",Detail=p,Open=()=>{
                 if(dir)OpenFolder(p);else Run(new{op="open",paths=new[]{p}});
             }};
         }));
@@ -327,15 +329,11 @@ public sealed partial class MainWindow
         bool q=page=="Cola";
         Tool("Reproducir",()=>chosen?.Open?.Invoke());
         if(q){
-            Tool("Reproducir siguiente",()=>WithRow(r=>{if(Run(new{op="queue-next",id=r.Id}))Go(page);}));
-            Tool("Quitar",()=>WithRow(r=>{if(Cmd($"qremove {r.Id+1}"))Go(page);}));
             Tool("Mezclar",()=>{Shuffle();Go(page);});Tool("Repetir",Repeat);
         }
         Tool(q?"Historial":"Cola",()=>Go(q?"Historial":"Cola"));
         var data=Core.Get(q?"queue":"history").EnumerateArray().ToList();if(!q)data.Reverse();
-        Rows(data.Select((x,i)=>new MusicRow{Id=i,Name=x.S("display_label"),Detail=x.S("path"),File=x.S("path"),End=q&&i==(int)frame[74]?"●":(i+1).ToString(),Open=()=>{
-            if(q)Run(new{op="select",id=i});else Replay(x);
-        }}),false,q);
+        Rows(data.Select((x,i)=>EntryRow(x,i,q)),false,q);
     }
     void Replay(JsonElement x){
         if(x.I("track")>0)Cmd("track "+x.I("track"));else Run(new{op="open",paths=new[]{x.S("path")}});

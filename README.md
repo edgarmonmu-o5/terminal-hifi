@@ -1,4 +1,4 @@
-# Terminal Hi-Fi 0.17.1 · Versión de prueba
+# Terminal Hi-Fi 0.18.0 · Versión de prueba
 
 Reproductor de archivos locales con un motor compartido en Rust y C++17. Puedes usar la terminal en Windows y Linux o abrir la ventana de escritorio en Windows.
 
@@ -6,15 +6,24 @@ Reproductor de archivos locales con un motor compartido en Rust y C++17. Puedes 
 
 ## Capturas de pantalla
 
-**Escritorio en Windows** · La biblioteca muestra los álbumes y mantiene los controles de reproducción a la vista. Selecciona una captura para ampliarla.
+**Escritorio en Windows** · Explora tus canciones en el centro y cambia entre portada, cola y letras a la derecha. Haz clic en una captura para ampliarla.
 
-[![Biblioteca de álbumes en WinUI 3 con Mar adentro en reproducción, medidores y controles](docs/capturas/biblioteca.png)](docs/capturas/biblioteca.png)
+[![Canciones y álbumes con Mar adentro en reproducción, medidores y controles de volumen y salida](docs/capturas/biblioteca.png)](docs/capturas/biblioteca.png)
 
 | Letra sincronizada | Portada ampliada cuando no hay letra |
 | :---: | :---: |
 | [![La ventana con la línea activa resaltada y el fondo verde de la portada](docs/capturas/letra.png)](docs/capturas/letra.png) | [![Eclipse con la portada centrada sobre un fondo rojo](docs/capturas/portada.png)](docs/capturas/portada.png) |
-| **Actividad de los últimos 30 días** | **Ecualizador de 15 bandas** |
+| **Calendario de escucha** | **Ecualizador de 15 bandas** |
 | [![Inicio con días de escucha, racha, tiempo total e historial reciente](docs/capturas/inicio.png)](docs/capturas/inicio.png) | [![Audio y DSP con las ganancias por frecuencia y el preamplificador](docs/capturas/ecualizador.png)](docs/capturas/ecualizador.png) |
+
+<details>
+<summary><strong>Modo oscuro y ventana compacta</strong></summary>
+
+| Oscuro con los colores de la portada | Reproducción y volumen en una ventana pequeña |
+| :---: | :---: |
+| [![Memoria musical en el tema oscuro con Eclipse en reproducción](docs/capturas/oscuro.png)](docs/capturas/oscuro.png) | [![Ventana compacta con menú plegado y volumen en la barra inferior](docs/capturas/compacta.png)](docs/capturas/compacta.png) |
+
+</details>
 
 <details>
 <summary><strong>Ver la versión de terminal en Linux</strong></summary>
@@ -23,7 +32,20 @@ Reproductor de archivos locales con un motor compartido en Rust y C++17. Puedes 
 
 </details>
 
-*Capturas de la versión 0.17.1 con una biblioteca de demostración, estadísticas de ejemplo y salida de audio virtual.*
+*Capturas de WinUI 3 en Windows (0.18.0) y de la terminal en Linux (0.17.1). Se usaron una biblioteca de demostración, estadísticas de ejemplo y una salida de audio virtual.*
+
+## Cómo usar la nueva ventana
+
+- **Ahora suena**, **Cola** y **Letras** comparten el panel derecho. Pulsa la portada para abrir la vista ampliada.
+- En **Canciones** y **Álbumes**, haz clic derecho para agregar una pista o un álbum a la cola, reproducirlo a continuación, guardarlo en una playlist o asignarlo a una colección.
+- En **Inicio**, cada cuadro representa un día local. Los días sin música quedan vacíos. Los tonos más oscuros indican más tiempo de escucha. Pasa el puntero por un día para ver sus datos.
+- En **Configuración → Apariencia** elige **Oscuro** y guarda las preferencias. Los colores de la portada se mantienen con menor intensidad.
+
+## Windows, Bluetooth y volumen
+
+En **Salida → Automático** el reproductor sigue el dispositivo predeterminado de Windows, también al conectar audífonos Bluetooth. La barra refleja el volumen general de esa salida incluso con la reproducción detenida. Moverla cambia también el volumen de otras aplicaciones que usan la misma salida.
+
+Pulsa **Bit-Perfect** debajo de la portada para solicitar acceso exclusivo. El distintivo verde indica cuándo se verificó la ruta digital. Si el dispositivo rechaza el acceso exclusivo, WinUI reintenta en modo compartido con PCM. En exclusivo, un DAC sin control de volumen físico requiere ajustar el nivel fuera del reproductor o desactivar Bit-Perfect. ASIO usa el controlador elegido expresamente.
 
 ## Color y reproducción ampliada
 
@@ -50,7 +72,7 @@ Para probar los códecs externos crea una carpeta nueva mediante `python scripts
 
 ## Ecualizador de 15 bandas
 
-Abre una pista y pulsa **E** o el botón **Ecualizador**. Arrastra un control vertical, usa la rueda sobre él o selecciona una frecuencia con ← y →. Las flechas ↑ y ↓ cambian el nivel en pasos de 0.5 dB, desde −12 hasta +12 dB. **X** permite comparar con la señal sin ecualizar, **0** restablece la curva y **E** o **Esc** cierra el panel.
+Abre una pista y pulsa **E** o elige **Audio y DSP**. Arrastra un control vertical, usa la rueda sobre él o selecciona una frecuencia con ← y →. Las flechas ↑ y ↓ cambian el nivel en pasos de 0.5 dB, desde −12 hasta +12 dB. **X** permite comparar con la señal sin ecualizar, **0** restablece la curva y **E** o **Esc** cierra el panel.
 
 | Zona | Frecuencias |
 | --- | --- |
@@ -81,7 +103,7 @@ El script compila el motor y la terminal, genera los enlaces C# y publica una ca
 cargo run --release --locked -p player-tui --features audio-core/asio --bin terminal-hifi
 ```
 
-En **Audio y DSP** elige WASAPI exclusivo o un controlador ASIO x64 instalado. Para probar DSD nativo con un DAC compatible, consulta [la guía de comprobación](RELEASE.md#sonido). La ventana anterior se conserva en el código como respaldo y se puede compilar con `cargo build --release -p player-tui --bin terminal-hifi-gui`.
+En **Audio y DSP** elige la salida automática, un dispositivo WASAPI o un controlador ASIO x64 instalado. Para probar DSD nativo con un DAC compatible, consulta [la guía de comprobación](RELEASE.md#formatos-y-salidas). La ventana anterior se conserva en el código como respaldo y se puede compilar con `cargo build --release -p player-tui --bin terminal-hifi-gui`.
 
 El modo Bit-Perfect delega el volumen al equipo cuando el controlador lo admite. Si aparece bloqueado, elige **DSP 64** para ajustar el volumen digital. El silencio funciona en ambos modos. El volumen digital y el silencio se conservan durante la sesión. Al volver a Bit-Perfect se retira la atenuación digital.
 
@@ -143,7 +165,7 @@ TERMINAL HIFI/
 │   │   ├── build.rs                 # Compilación nativa C++17 (`thfi_dsp`) con respaldo Rust para cross-check
 │   │   ├── cpp/                     # Núcleo DSP nativo en C++17 (`dsp.h`, `dsp.cpp`)
 │   │   ├── src/
-│   │   │   ├── backend/             # WASAPI Exclusivo (Windows) + ALSA `hw:` (Linux)
+│   │   │   ├── backend/             # WASAPI exclusivo y compartido (Windows) + ALSA `hw:` (Linux)
 │   │   │   ├── decoder/             # Symphonia (gapless), `.dsf` y `.dff` nativos (DoP + DSD→PCM) y `DualSourcePreloader`
 │   │   │   ├── dsp.rs               # Enlace FFI seguro al DSP C++17 (ganancia 64-bit, TPDF, FIR DSD→PCM planar e intercalado)
 │   │   │   ├── format.rs            # Bus canónico `i32` justificado a la izquierda (`S16`, `S24Packed`, `S24In32`, `S32`)
@@ -173,7 +195,7 @@ El bucle WASAPI de salida (`thfi-render`) está diseñado con estas reglas.
 1. **Cero asignaciones en el heap** dentro del bucle en tiempo real (auditable en ejecución mediante `--features rt-alloc-check` con `assert_no_alloc`).
 2. **Cero `Mutex`, `RwLock`, `log::*` o E/S de disco** dentro del bucle RT.
 3. **Comunicación exclusivamente lock-free** mediante ring buffers SPSC (`rtrb`) para audio (`i32` canónico justificado a la izquierda), vúmetro (`MeterFrame`) y tap mono de espectro FFT.
-4. **Salida estrictamente exclusiva en Windows (WASAPI Exclusive)**: jamás cae al mezclador compartido de Windows; cambia la frecuencia de muestreo del DAC según cada pista y preserva la integridad bit a bit en modo **Bit-Perfect**.
+4. **Salida en Windows**. La terminal conserva el modo exclusivo. WinUI admite WASAPI compartido y acceso exclusivo. La ruta compartida siempre se identifica como no Bit-Perfect.
 5. **Planificación multimedia resistente a Ahorro de Energía**: `thfi-render` corre en MMCSS `"Pro Audio"` y `thfi-decode` en MMCSS `"Audio"` con `ThreadPowerThrottling` (`EcoQoS`) desactivado en Windows 10/11.
 
 ---
@@ -182,6 +204,7 @@ El bucle WASAPI de salida (`thfi-render`) está diseñado con estas reglas.
 
 | Versión | Fecha | Enfoque principal |
 | --- | --- | --- |
+| **`v0.18.0`** | 2027-01-01 | Nuevo escritorio, actividad por día y salida automática en Windows |
 | **`v0.17.1`** | 2027-01-01 | Paleta por portada, transparencias y vista ampliada adaptable |
 | **`v0.17.0`** | 2026-12-31 | WinUI 3, biblioteca por género, estadísticas locales, app-core, DLL y salida ASIO x64 |
 | **`v0.16.0`** | 2026-12-31 | Biblioteca, CUE y letras, sesión, EQ paramétrico, FIR, códecs externos, IPC y controles multimedia |

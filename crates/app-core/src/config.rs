@@ -24,6 +24,7 @@ pub struct Config {
     pub device: Option<String>,
     pub impulse: Option<PathBuf>,
     pub bit_perfect: bool,
+    pub winui_bit_perfect: Option<bool>,
     pub volume: f32,
     pub muted: bool,
     pub replaygain: String,
@@ -49,6 +50,7 @@ impl Default for Config {
             device: None,
             impulse: None,
             bit_perfect: true,
+            winui_bit_perfect: None,
             volume: 1.,
             muted: false,
             replaygain: "off".into(),
@@ -149,7 +151,11 @@ impl Config {
     pub fn capture(&mut self, o: &PlaybackOptions) {
         self.device = o.device.clone();
         self.impulse = o.impulse.clone();
-        self.bit_perfect = o.bit_perfect;
+        if o.system_output {
+            self.winui_bit_perfect = Some(o.bit_perfect);
+        } else {
+            self.bit_perfect = o.bit_perfect;
+        }
         self.volume = o.software_volume;
         self.muted = o.muted;
         self.protect = o.prevent_clipping;

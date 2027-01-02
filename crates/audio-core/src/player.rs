@@ -42,6 +42,8 @@ pub struct PlaybackOptions {
     pub buffer_ms: u32,
     /// Modo Bit-Perfect estricto (`true` por defecto): puentea ReplayGain, volumen SW y remuestreo.
     pub bit_perfect: bool,
+    /// WinUI follows the Windows endpoint. CLI and dedicated DACs keep their existing policy.
+    pub system_output: bool,
     /// Modo de temporización WASAPI Exclusivo (`Events` o `Polling`).
     pub wasapi_timing: WasapiTimingMode,
     /// Modo ReplayGain 2.0 (solo activo si `bit_perfect == false`).
@@ -75,6 +77,7 @@ impl Default for PlaybackOptions {
             device: None,
             buffer_ms: 20,
             bit_perfect: true,
+            system_output: false,
             wasapi_timing: WasapiTimingMode::Events,
             replay_gain_mode: ReplayGainMode::Off,
             preamp_db: 0.0,
@@ -313,6 +316,7 @@ impl Player {
             buffer_ms: opts.buffer_ms,
             timing_mode: opts.wasapi_timing,
             allow_rate_fallback,
+            shared_mode: opts.system_output && !opts.bit_perfect && !src_fmt.is_dop,
         };
         let render_src = RenderSource {
             samples: cons,
@@ -361,10 +365,17 @@ impl Player {
             VolumeControlMode::SoftwareDsp
         };
 
+        // A shared session uses the endpoint master. Applying a saved DSP gain
+        // again would leave the UI and the audible volume out of sync.
+        let gain = if opts.system_output && !negotiated.exclusive {
+            1.0
+        } else {
+            opts.software_volume.clamp(0.0, 1.0)
+        };
         let initial_volume = match volume_mode {
             VolumeControlMode::HardwareEndpoint => stream.hardware_volume().unwrap_or(1.0),
             VolumeControlMode::LockedBitPerfect => 1.0,
-            VolumeControlMode::SoftwareDsp => opts.software_volume.clamp(0.0, 1.0),
+            VolumeControlMode::SoftwareDsp => gain,
         };
 
         let impulse = if opts.bit_perfect {
@@ -384,7 +395,7 @@ impl Player {
             prevent_clipping: opts.prevent_clipping,
             equalizer: opts.equalizer,
             fir: impulse.is_some(),
-            software_volume: opts.software_volume.clamp(0.0, 1.0),
+            software_volume: gain,
             soft_crossfade: opts.soft_crossfade,
         };
 
@@ -536,7 +547,9 @@ fn build_signal_path(
         settings,
         fir,
         tpdf_dither_active: tpdf_dither_active || equalizer_active,
-        output_backend: if negotiated.device_name.starts_with("ASIO · ") {
+        output_backend: if !negotiated.exclusive && backend_name.starts_with("WASAPI") {
+            "WASAPI".into()
+        } else if negotiated.device_name.starts_with("ASIO · ") {
             "ASIO".into()
         } else {
             backend_name.to_string()
@@ -1391,6 +1404,10 @@ impl Playback {
         self.muted = !self.muted;
         self.shared.muted.store(self.muted, Ordering::Release);
         self.muted
+    }
+
+    pub fn endpoint_id(&self) -> Option<&str> {
+        self.stream.as_ref()?.endpoint_id()
     }
 
     /// Indica si el modo Bit-Perfect está activado en esta sesión.

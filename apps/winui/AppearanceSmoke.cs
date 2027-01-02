@@ -7,6 +7,19 @@ public sealed partial class MainWindow
     async Task CheckAppearance()
     {
         timer.Stop();
+        if(Intensity(0,100)!=0||Intensity(1,100)!=1||Intensity(100,100)!=4||
+            FirstMonday(new DateTime(2028,2,29)).DayOfWeek!=DayOfWeek.Monday)
+            throw new InvalidOperationException("Escala del calendario");
+        foreach(var kind in new[]{"track","album","queue","playlist"}){
+            var menu=ActionsFor(new ListView(),new MusicRow{Kind=kind,Album=1,Id=1});
+            if(menu==null||menu.Items.Count<3)throw new InvalidOperationException("Menú contextual "+kind);
+        }
+        // Simulate the same frame read on an idle endpoint without writing to Windows.
+        frame[71]=.37f;volumeEdit=-1;
+        SyncVolume();
+        if(Volume.Value!=37||SmallVolume.Value!=37||NowVolume.Value!=37||Percent.Text!="37%")
+            throw new InvalidOperationException("Volumen en reposo");
+        Side(1);Side(2);Side(0);
         Go("Reproducción");
         await openingPage;
         var green=JsonSerializer.SerializeToElement(new {
