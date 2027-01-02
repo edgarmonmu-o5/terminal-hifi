@@ -1138,6 +1138,63 @@ mod tests {
     }
 
     #[test]
+    fn windows_automatic_mode_preserves_terminal_preference() {
+        let mut app = App::new(
+            Player::new(Box::new(DummyBackend)),
+            PlaybackOptions {
+                system_output: true,
+                bit_perfect: false,
+                ..Default::default()
+            },
+            vec![],
+        );
+        let current = app.request(serde_json::json!({"op":"config"})).unwrap();
+        assert_eq!(current["bit_perfect"], false);
+        assert_eq!(app.state.config.winui_bit_perfect, Some(false));
+        assert!(app.state.config.options().bit_perfect);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_default_handoff_preserves_time_pause_and_queue() {
+        use audio_core::backend::wasapi::endpoint::Reading;
+        let path = write_test_wav(48000, 48000);
+        let (mut app, sink) = session(vec![path.clone()], true);
+        app.opts.system_output = true;
+        let report = |id: &str, level| Reading {
+            id: id.into(),
+            level: Some(level),
+            muted: false,
+            hardware: false,
+            fallback: false,
+        };
+        app.observe_output(report("speakers", 0.28));
+        let _ = read(&sink, 4800);
+        let before = app.playback.as_ref().unwrap();
+        before.pause();
+        let position = before.position_secs();
+        let entry = app.queue[0].source.entry;
+        let old = sink.lock().unwrap().as_ref().unwrap().shared.clone();
+        app.observe_output(report("speakers", 0.65));
+        assert!(Arc::ptr_eq(
+            &old,
+            &sink.lock().unwrap().as_ref().unwrap().shared
+        ));
+        app.observe_output(report("headset", 0.45));
+        assert!(!Arc::ptr_eq(
+            &old,
+            &sink.lock().unwrap().as_ref().unwrap().shared
+        ));
+        let after = app.playback.as_ref().unwrap();
+        assert!(after.is_paused() && !after.negotiated().exclusive);
+        assert!((after.position_secs() - position).abs() < 0.005);
+        assert_eq!(app.endpoint_level(), Some(0.45));
+        assert_eq!(app.queue[app.current_idx].source.entry, entry);
+        drop(app);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
     fn shared_only_output_reopens_on_pcm_keeps_pause_and_never_reports_bit_perfect() {
         let path = write_test_wav(48000, 48000);
         let sink = Arc::new(std::sync::Mutex::new(None));

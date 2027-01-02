@@ -110,6 +110,7 @@ public sealed partial class MainWindow
         Search.PlaceholderText=page switch{"Paleta"=>"Escribe :help","Explorador"=>"Filtrar carpeta",_=>"Buscar música, artista o álbum…"};
         Search.Visibility=page=="Reproducción"?Visibility.Collapsed:Visibility.Visible;
         Back.Visibility=page=="Inicio"?Visibility.Collapsed:Visibility.Visible;
+        syncOutputControls=null;
         ResetCatalog();
         Heading.Text=page;Tools.Children.Clear();list=null;lyricsKey="";
         ShowAlbum(page=="Reproducción");
@@ -153,7 +154,7 @@ public sealed partial class MainWindow
         await Task.Delay(170);if(revision!=filterRevision||closing)return;
         if(term.Length==0){Go(page);return;}
         try{
-            int rev=++generation;Heading.Text="Resultados";Tools.Children.Clear();list=null;ResetCatalog();
+            int rev=++generation;syncOutputControls=null;Heading.Text="Resultados";Tools.Children.Clear();list=null;ResetCatalog();
             await Catalog(rev,term);
         }catch(Exception e){Warn(e.Message);}
     }

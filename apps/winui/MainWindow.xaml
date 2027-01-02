@@ -177,11 +177,16 @@
    </Border>
    <Border x:Name="SmallDeck" Grid.Row="1" Grid.ColumnSpan="3" Style="{StaticResource GlassCard}" Margin="0,10,0,0" Padding="6" Visibility="Collapsed">
     <Grid ColumnSpacing="6">
-     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
      <Button x:Name="SmallArt" Padding="0" CornerRadius="6" ToolTipService.ToolTip="Abrir reproducción"><Image Source="{Binding ElementName=Cover,Path=Source}" Width="42" Height="42"/></Button>
      <TextBlock Grid.Column="1" Text="{Binding ElementName=Song,Path=Text}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
      <Button Grid.Column="2" x:Name="SmallPlay" Style="{StaticResource Bare}" Content="{Binding ElementName=Play,Path=Content}" ToolTipService.ToolTip="Reproducir o pausar"/>
      <Button Grid.Column="3" x:Name="SmallNext" Style="{StaticResource Bare}" Content="&#xE893;" ToolTipService.ToolTip="Siguiente"/>
+     <StackPanel Grid.Column="5" Orientation="Horizontal" Spacing="4">
+      <Button x:Name="SmallMute" Style="{StaticResource Bare}" Content="{Binding ElementName=Mute,Path=Content}" ToolTipService.ToolTip="Silencio · M" AutomationProperties.Name="Silencio"/>
+      <Slider x:Name="SmallVolume" Width="110" Minimum="0" Maximum="100" Foreground="{StaticResource AlbumAccent}" AutomationProperties.Name="Volumen"/>
+      <TextBlock x:Name="SmallPercent" Text="{Binding ElementName=Percent,Path=Text}" VerticalAlignment="Center" Width="36" FontSize="12"/>
+     </StackPanel>
      <Button Grid.Column="4" x:Name="SmallQueue" Style="{StaticResource Bare}" Content="&#xE8FD;" ToolTipService.ToolTip="Cola"/>
     </Grid>
    </Border>

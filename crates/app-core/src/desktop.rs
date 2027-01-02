@@ -82,7 +82,25 @@ pub fn query(v: &Value) -> Result<Value> {
             if !file.exists() {
                 let size = if v["large"] == true { 1024 } else { 240 };
                 let img = image::load_from_memory(&bytes)?.thumbnail(size, size);
-                img.save(&file)?;
+                // The shelf, song list and history can request the same cover
+                // concurrently. Never hand WinUI a partially written PNG.
+                use std::sync::atomic::{AtomicU64, Ordering};
+                static NEXT: AtomicU64 = AtomicU64::new(0);
+                let temp = file.with_extension(format!(
+                    "{}-{}.tmp.png",
+                    std::process::id(),
+                    NEXT.fetch_add(1, Ordering::Relaxed)
+                ));
+                if let Err(e) = img.save(&temp) {
+                    let _ = std::fs::remove_file(&temp);
+                    return Err(e.into());
+                }
+                if let Err(e) = std::fs::rename(&temp, &file) {
+                    let _ = std::fs::remove_file(&temp);
+                    if !file.is_file() {
+                        return Err(e.into());
+                    }
+                }
             }
             json!(windows_path(&file))
         }
@@ -280,7 +298,10 @@ impl App {
 
             "config" => {
                 self.state.config.capture(&self.opts);
-                return Ok(serde_json::to_value(&self.state.config)?);
+                // Expose this window's live choice without overwriting the TUI preference.
+                let mut value = serde_json::to_value(&self.state.config)?;
+                value["bit_perfect"] = json!(self.opts.bit_perfect);
+                return Ok(value);
             }
             "queue" => return Ok(json!(self.queue)),
             "history" => return Ok(json!(self.state.history)),

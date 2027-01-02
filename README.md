@@ -6,9 +6,9 @@ Reproductor de archivos locales con un motor compartido en Rust y C++17. Puedes 
 
 ## Capturas de pantalla
 
-**Escritorio en Windows** · La biblioteca muestra los álbumes y mantiene los controles de reproducción a la vista. Selecciona una captura para ampliarla.
+**Escritorio en Windows** · Explora tus canciones en el centro y cambia entre portada, cola y letras a la derecha. Haz clic en una captura para ampliarla.
 
-[![Biblioteca de álbumes en WinUI 3 con Mar adentro en reproducción, medidores y controles](docs/capturas/biblioteca.png)](docs/capturas/biblioteca.png)
+[![Canciones y álbumes con Mar adentro en reproducción, medidores y controles de volumen y salida](docs/capturas/biblioteca.png)](docs/capturas/biblioteca.png)
 
 | Letra sincronizada | Portada ampliada cuando no hay letra |
 | :---: | :---: |
@@ -17,13 +17,22 @@ Reproductor de archivos locales con un motor compartido en Rust y C++17. Puedes 
 | [![Inicio con días de escucha, racha, tiempo total e historial reciente](docs/capturas/inicio.png)](docs/capturas/inicio.png) | [![Audio y DSP con las ganancias por frecuencia y el preamplificador](docs/capturas/ecualizador.png)](docs/capturas/ecualizador.png) |
 
 <details>
+<summary><strong>Modo oscuro y ventana compacta</strong></summary>
+
+| Oscuro con los colores de la portada | Reproducción y volumen en una ventana pequeña |
+| :---: | :---: |
+| [![Memoria musical en el tema oscuro con Eclipse en reproducción](docs/capturas/oscuro.png)](docs/capturas/oscuro.png) | [![Ventana compacta con menú plegado y volumen en la barra inferior](docs/capturas/compacta.png)](docs/capturas/compacta.png) |
+
+</details>
+
+<details>
 <summary><strong>Ver la versión de terminal en Linux</strong></summary>
 
 [![Terminal en Linux con portada, vúmetros estéreo, espectro FFT, ruta de señal y cola](docs/capturas/terminal.png)](docs/capturas/terminal.png)
 
 </details>
 
-*Capturas de la versión 0.17.1 con una biblioteca de demostración, estadísticas de ejemplo y salida de audio virtual.*
+*Capturas de WinUI 3 en Windows (0.18.0) y de la terminal en Linux (0.17.1). Se usaron una biblioteca de demostración, estadísticas de ejemplo y una salida de audio virtual.*
 
 ## Cómo usar la nueva ventana
 
@@ -36,7 +45,7 @@ Reproductor de archivos locales con un motor compartido en Rust y C++17. Puedes 
 
 En **Salida → Automático** el reproductor sigue el dispositivo predeterminado de Windows, también al conectar audífonos Bluetooth. La barra refleja el volumen general de esa salida incluso con la reproducción detenida. Moverla cambia también el volumen de otras aplicaciones que usan la misma salida.
 
-Pulsa **Bit-Perfect** para solicitar acceso exclusivo. El distintivo verde indica cuándo se verificó la ruta digital. Si el dispositivo rechaza el acceso exclusivo, WinUI reintenta en modo compartido con PCM. En exclusivo, un DAC sin control de volumen físico requiere ajustar el nivel fuera del reproductor o desactivar Bit-Perfect. ASIO usa el controlador elegido expresamente.
+Pulsa **Bit-Perfect** debajo de la portada para solicitar acceso exclusivo. El distintivo verde indica cuándo se verificó la ruta digital. Si el dispositivo rechaza el acceso exclusivo, WinUI reintenta en modo compartido con PCM. En exclusivo, un DAC sin control de volumen físico requiere ajustar el nivel fuera del reproductor o desactivar Bit-Perfect. ASIO usa el controlador elegido expresamente.
 
 ## Color y reproducción ampliada
 
@@ -63,7 +72,7 @@ Para probar los códecs externos crea una carpeta nueva mediante `python scripts
 
 ## Ecualizador de 15 bandas
 
-Abre una pista y pulsa **E** o el botón **Ecualizador**. Arrastra un control vertical, usa la rueda sobre él o selecciona una frecuencia con ← y →. Las flechas ↑ y ↓ cambian el nivel en pasos de 0.5 dB, desde −12 hasta +12 dB. **X** permite comparar con la señal sin ecualizar, **0** restablece la curva y **E** o **Esc** cierra el panel.
+Abre una pista y pulsa **E** o elige **Audio y DSP**. Arrastra un control vertical, usa la rueda sobre él o selecciona una frecuencia con ← y →. Las flechas ↑ y ↓ cambian el nivel en pasos de 0.5 dB, desde −12 hasta +12 dB. **X** permite comparar con la señal sin ecualizar, **0** restablece la curva y **E** o **Esc** cierra el panel.
 
 | Zona | Frecuencias |
 | --- | --- |
