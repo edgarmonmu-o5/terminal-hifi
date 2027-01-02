@@ -353,6 +353,9 @@ fn render_thread_main(
 
     let negotiated = setup.negotiated.clone();
     let device_id = setup.device_id;
+    // Shared events can wake several times per buffer. Drain a whole
+    // endpoint buffer after EOF instead of assuming two exclusive periods.
+    let shared_mode = !negotiated.exclusive;
     let container = negotiated.container;
     let channels = negotiated.channels as usize;
     let buf_frames = setup.buffer_frames as usize;
@@ -421,6 +424,7 @@ fn render_thread_main(
 
     // Bucle de tiempo real: prohibidas asignaciones de heap, locks y logs.
     let mut drain_periods: u32 = 0;
+    let mut shared_drain = 0usize;
     let mut stalled_polls: u32 = 0;
     let mut loop_error: Option<RtLoopError> = None;
 
@@ -450,6 +454,9 @@ fn render_thread_main(
                     let avail = audio_client
                         .get_available_space_in_frames()
                         .map_err(|_| RtLoopError::QuerySpace)?;
+                    if drain_periods > 0 {
+                        shared_drain += avail as usize;
+                    }
                     fill_and_write(
                         avail,
                         buf_frames,
@@ -508,11 +515,16 @@ fn render_thread_main(
                     WasapiTimingMode::Events => 2,
                     WasapiTimingMode::Polling => 6,
                 };
-                if drain_periods >= target_drain {
+                if if shared_mode {
+                    shared_drain >= buf_frames
+                } else {
+                    drain_periods >= target_drain
+                } {
                     return Ok(true);
                 }
             } else {
                 drain_periods = 0;
+                shared_drain = 0;
             }
 
             Ok(false)
@@ -611,6 +623,9 @@ fn setup_wasapi_client(req: &StreamRequest) -> Result<WasapiSetup> {
     let device_name = device
         .get_friendlyname()
         .unwrap_or_else(|_| String::from("Dispositivo de salida"));
+    if req.shared_mode {
+        return setup_shared(req, &device, device_id, device_name);
+    }
     let hw_vol_supported = query_endpoint_hardware_volume_support(&device);
 
     let mut audio_client = device.get_iaudioclient().map_err(map_wasapi_err)?;
@@ -825,6 +840,60 @@ fn setup_wasapi_client(req: &StreamRequest) -> Result<WasapiSetup> {
     })
 }
 
+// PCM only. Windows performs channel mapping for stereo headphones and
+// hands-free endpoints. The decoder resamples to the current mix rate.
+fn setup_shared(
+    req: &StreamRequest,
+    device: &Device,
+    device_id: String,
+    device_name: String,
+) -> Result<WasapiSetup> {
+    if req.format.is_dop {
+        return Err(AudioError::Unsupported("DoP requiere modo exclusivo"));
+    }
+    let mut client = device.get_iaudioclient().map_err(map_wasapi_err)?;
+    let mix = client.get_mixformat().map_err(map_wasapi_err)?;
+    let rate = mix.get_samplespersec();
+    let channels = req.format.channels;
+    let wave = WaveFormat::new(
+        32,
+        32,
+        SampleType::Int,
+        rate as usize,
+        channels as usize,
+        None,
+    );
+    let mode = StreamMode::EventsShared {
+        autoconvert: true,
+        buffer_duration_hns: i64::from(req.buffer_ms.max(40)) * 10_000,
+    };
+    client
+        .initialize_client(&wave, Direction::Render, mode, None)
+        .map_err(map_wasapi_err)?;
+    let event = client.set_get_eventhandle().map_err(map_wasapi_err)?;
+    let frames = client.get_buffer_size().map_err(map_wasapi_err)?;
+    let render_client = client.get_audiorenderclient().map_err(map_wasapi_err)?;
+    Ok(WasapiSetup {
+        device_id,
+        audio_client: client,
+        render_client,
+        h_event: Some(event),
+        buffer_frames: frames,
+        blockalign: wave.get_blockalign() as usize,
+        negotiated: NegotiatedFormat {
+            sample_rate: rate,
+            channels,
+            container: ContainerFormat::S32,
+            bit_perfect: false,
+            exclusive: false,
+            timing_mode: WasapiTimingMode::Events,
+            hardware_volume_supported: false,
+            buffer_frames: frames,
+            device_name,
+        },
+    })
+}
+
 fn select_device(enumerator: &DeviceEnumerator, query: Option<&str>) -> Result<Device> {
     match query {
         None => enumerator
@@ -960,5 +1029,163 @@ fn rt_err_to_audio_err(err: RtLoopError) -> AudioError {
         RtLoopError::WriteDevice => AudioError::StreamFailed(
             "error al escribir muestras en AudioRenderClient (posible desconexión)".into(),
         ),
+    }
+}
+
+/// The COM objects stay on this control worker, away from both render and UI.
+/// Every write is addressed to a specific endpoint, even during hot-plug.
+pub mod endpoint {
+    use super::*;
+    use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+    use wasapi::DeviceState;
+    use windows::Win32::System::Com::CoUninitialize;
+
+    #[derive(Clone, Debug)]
+    pub struct Reading {
+        pub id: String,
+        pub level: Option<f32>,
+        pub muted: bool,
+        pub hardware: bool,
+        pub fallback: bool,
+    }
+
+    enum Request {
+        Select(Option<String>),
+        Level(String, f32),
+        Mute(String, bool),
+        Exit,
+    }
+    pub struct Monitor {
+        tx: Sender<Request>,
+        rx: Receiver<(Option<String>, Option<Reading>)>,
+        join: Option<JoinHandle<()>>,
+    }
+    fn volume(device: &Device) -> Option<IAudioEndpointVolume> {
+        let raw = device.as_raw();
+        // SAFETY: device outlives the borrowed pointer. Activate returns an owned interface.
+        unsafe {
+            IMMDevice::from_raw_borrowed(&raw)?
+                .Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None)
+                .ok()
+        }
+    }
+    fn read(devices: &DeviceEnumerator, target: Option<&str>) -> Option<Reading> {
+        let selected = select_device(devices, target)
+            .ok()
+            .filter(|d| matches!(d.get_state(), Ok(DeviceState::Active)));
+        let fallback = target.is_some() && selected.is_none();
+        let device = selected.or_else(|| devices.get_default_device(Direction::Render).ok())?;
+        let id = device.get_id().ok()?;
+        let mut reading = Reading {
+            id,
+            level: None,
+            muted: false,
+            hardware: false,
+            fallback,
+        };
+        if let Some(vol) = volume(&device) {
+            // SAFETY: the interface is owned by this COM apartment.
+            unsafe {
+                reading.level = vol
+                    .GetMasterVolumeLevelScalar()
+                    .ok()
+                    .map(|x| x.clamp(0., 1.));
+                reading.muted = vol.GetMute().is_ok_and(|v| v.as_bool());
+                reading.hardware = vol
+                    .QueryHardwareSupport()
+                    .is_ok_and(|m| m & ENDPOINT_HARDWARE_SUPPORT_VOLUME != 0);
+            }
+        }
+        Some(reading)
+    }
+    impl Monitor {
+        pub fn start(mut target: Option<String>) -> Option<Self> {
+            let (tx, commands) = mpsc::channel();
+            let (events, rx) = mpsc::channel();
+            let join = thread::Builder::new()
+                .name("thfi-endpoint".into())
+                .spawn(move || {
+                    // SAFETY: balanced initialization on a dedicated MTA thread.
+                    if unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_err() {
+                        return;
+                    }
+                    let mut devices = None;
+                    loop {
+                        if devices.is_none() {
+                            devices = DeviceEnumerator::new().ok();
+                        }
+                        let reading = devices.as_ref().and_then(|d| read(d, target.as_deref()));
+                        if reading.is_none() {
+                            devices = None
+                        }
+                        if events.send((target.clone(), reading)).is_err() {
+                            break;
+                        }
+                        match commands.recv_timeout(Duration::from_millis(180)) {
+                            Ok(Request::Select(id)) => target = id,
+                            Ok(Request::Level(id, x)) => {
+                                if let Some(vol) = devices
+                                    .as_ref()
+                                    .and_then(|d| d.get_device(&id).ok())
+                                    .as_ref()
+                                    .and_then(volume)
+                                {
+                                    // SAFETY: synchronous COM call with an optional null context.
+                                    let _ = unsafe {
+                                        vol.SetMasterVolumeLevelScalar(
+                                            x.clamp(0., 1.),
+                                            std::ptr::null(),
+                                        )
+                                    };
+                                }
+                            }
+                            Ok(Request::Mute(id, on)) => {
+                                if let Some(vol) = devices
+                                    .as_ref()
+                                    .and_then(|d| d.get_device(&id).ok())
+                                    .as_ref()
+                                    .and_then(volume)
+                                {
+                                    let _ = unsafe { vol.SetMute(on, std::ptr::null()) };
+                                }
+                            }
+                            Err(RecvTimeoutError::Timeout) => {}
+                            _ => break,
+                        }
+                    }
+                    drop(devices);
+                    unsafe { CoUninitialize() }
+                })
+                .ok()?;
+            Some(Self {
+                tx,
+                rx,
+                join: Some(join),
+            })
+        }
+        pub fn select(&self, id: Option<String>) {
+            let _ = self.tx.send(Request::Select(id));
+        }
+        pub fn level(&self, id: &str, x: f32) {
+            let _ = self.tx.send(Request::Level(id.into(), x));
+        }
+        pub fn mute(&self, id: &str, on: bool) {
+            let _ = self.tx.send(Request::Mute(id.into(), on));
+        }
+        pub fn latest(&self, target: &Option<String>) -> Option<Option<Reading>> {
+            self.rx
+                .try_iter()
+                .filter(|(id, _)| id == target)
+                .map(|(_, v)| v)
+                .last()
+        }
+    }
+    impl Drop for Monitor {
+        fn drop(&mut self) {
+            let _ = self.tx.send(Request::Exit);
+            if let Some(j) = self.join.take() {
+                let _ = j.join();
+            }
+        }
     }
 }

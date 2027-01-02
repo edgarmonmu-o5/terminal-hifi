@@ -1,0 +1,36 @@
+name: Capturas de WinUI 3
+on:
+  push:
+    branches: [codex/capturas-winui-0180]
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_DEV_OPT_LEVEL: 0
+jobs:
+  winui:
+    if: "!contains(github.event.head_commit.message, '[solo-linux]')"
+    runs-on: windows-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: rustup update stable --no-self-update
+      - name: Biblioteca local de demostración
+        run: |
+          python -m pip install -q numpy soundfile mutagen
+          python scripts/demo.py
+          cargo --config .github/test.toml run --locked -p app-core --example covers
+      - name: Abrir las vistas en Windows
+        run: |
+          $env:THFI_MEDIA="$pwd/demo"
+          $env:THFI_CAPTURES="$pwd/shots"
+          mkdir shots
+          ./scripts/build_winui.ps1 -Configuration Debug -Smoke
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: winui-shots
+          path: shots/*.png
+          retention-days: 1

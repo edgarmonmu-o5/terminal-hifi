@@ -12,7 +12,7 @@ namespace TerminalHiFi;
 internal readonly record struct AlbumColors(Vector3 Canvas, Vector3 Glow, Vector3 Lower, Vector3 Highlight)
 {
     internal static readonly AlbumColors Navy = new(
-        new(7, 20, 45), new(19, 47, 91), new(12, 32, 69), new(183, 216, 255));
+        new(10, 16, 34), new(28, 48, 84), new(12, 58, 77), new(103, 207, 255));
 
     static Vector3 Shade(Vector3 rgb, float ceiling)
     {
@@ -53,9 +53,10 @@ public sealed partial class MainWindow
     {
         Accent=(SolidColorBrush)Root.Resources["AlbumAccent"];
         BackdropHost.Background=glass;
+        Rail.Background=SmallDeck.Background=Deck.Background=deckGlass;
         Panel.Background=panelGlass;
         Deck.Background=deckGlass;
-        Panel.BorderBrush=Deck.BorderBrush=edges;
+        Rail.BorderBrush=SmallDeck.BorderBrush=Panel.BorderBrush=Deck.BorderBrush=edges;
         // Shared brushes cover already materialized rows, sliders and charts.
         foreach(string key in new[]{"AccentFillColorDefaultBrush","SliderTrackValueFill","SliderThumbBackground",
             "SliderTrackValueFillPointerOver","SliderTrackValueFillPressed","ListViewItemSelectionIndicatorBrush"})
@@ -80,6 +81,11 @@ public sealed partial class MainWindow
         var baseColor=dark?colors.Canvas:Vector3.Lerp(colors.Glow,paper,.79f);
         var panelColor=dark?Vector3.Lerp(colors.Canvas,colors.Glow,.52f):paper;
         var barColor=dark?Vector3.Lerp(colors.Canvas,colors.Lower,.38f):Vector3.Lerp(colors.Lower,paper,.86f);
+        if(dark&&!expanded&&config.S("theme")=="midnight"){
+            baseColor=baseColor*.34f+new Vector3(5,6,9);
+            panelColor=panelColor*.34f+new Vector3(14,15,18);
+            barColor=barColor*.30f+new Vector3(12,13,17);
+        }
         glass.Color=Paint(baseColor,255-transparency*97);
         panelGlass.Color=Paint(panelColor,215-transparency*160);
         deckGlass.Color=Paint(barColor,244-transparency*142);
@@ -87,10 +93,10 @@ public sealed partial class MainWindow
         Accent.Color=Paint(dark?colors.Highlight:colors.Canvas);
         if(AppWindowTitleBar.IsCustomizationSupported()){
             var title=AppWindow.TitleBar;
-            title.BackgroundColor=title.ButtonBackgroundColor=Paint(baseColor);
+            title.ButtonBackgroundColor=Colors.Transparent;
             title.ForegroundColor=title.ButtonForegroundColor=dark?Colors.White:Colors.Black;
         }
-        Wash.Opacity=expanded?1:.72;
+        Wash.Opacity=expanded?1:config.S("theme")=="midnight"?.26:.72;
         Wash.Invalidate();
     }
 

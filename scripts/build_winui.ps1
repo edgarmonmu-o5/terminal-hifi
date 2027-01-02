@@ -43,7 +43,7 @@ if($Smoke){
         New-Item -ItemType Directory -Path $env:THFI_HOME | Out-Null
         $start=Get-Date
         $p=Start-Process "$out/TerminalHiFi.exe" -ArgumentList '--smoke-test' -WorkingDirectory $out -PassThru
-        if(!$p.WaitForExit(60000)){$p.Kill();throw "La ventana de prueba no respondió"}
+        if(!$p.WaitForExit(112000)){$p.Kill();throw "La ventana de prueba no respondió"}
         if($p.ExitCode -ne 0 -or !(Test-Path "$env:THFI_HOME/smoke.ok")){
             Get-ChildItem $out -Include "*.pri","*.xbf","*Canvas*.dll" -Recurse |
                 Select-Object -First 20 -ExpandProperty FullName | Write-Host

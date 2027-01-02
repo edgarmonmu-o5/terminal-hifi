@@ -243,6 +243,7 @@ impl App {
             .collect()
     }
     pub fn refresh(&mut self) {
+        self.queue_revision = self.queue_revision.wrapping_add(1);
         self.assign_ids();
         self.sync_queue_state();
         if let Some(pb) = &self.playback {

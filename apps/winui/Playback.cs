@@ -9,40 +9,6 @@ public sealed partial class MainWindow
     string lyricsKey="";
     int activeLine=-1;
     string[] lines=Array.Empty<string>();
-    async Task Home(int rev)
-    {
-        Tool("+ Carpeta de música",AddRoot);Tool("Abrir archivos",()=>Go("Explorador"));
-        Tool("Colecciones",()=>Go("Colecciones"));Tool("Playlists",()=>Go("Playlists"));
-        var data=await Core.Query(new{op="stats"});if(generation!=rev)return;
-        var sheet=Sheet();var metrics=Horizontal(38);
-        void Metric(string title,string value){
-            var col=Stack(1);col.Children.Add(Label(title,13));
-            var num=Label(value,28,true);num.Foreground=Accent;col.Children.Add(num);metrics.Children.Add(col);
-        }
-        Metric("Días con música",data.S("active_days"));Metric("Racha actual",data.S("streak")+" días");
-        var total=TimeSpan.FromMilliseconds(data.GetProperty("total_ms").GetDouble());Metric("Tiempo total",$"{(int)total.TotalHours} h {total.Minutes} min");
-        var chart=Horizontal(7);var days=data.GetProperty("days").EnumerateArray().ToDictionary(x=>x.S("day"));
-        double max=Math.Max(1,days.Values.Take(30).Select(d=>d.GetProperty("ms").GetDouble()).DefaultIfEmpty().Max());
-        for(int i=29;i>=0;i--){
-            var date=DateTime.Now.Date.AddDays(-i);string key=date.ToString("yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture);
-            double ms=days.TryGetValue(key,out var day)?day.GetProperty("ms").GetDouble():0;
-            var column=new Grid{Height=98,Width=15,Background=Brush(Ink(15,128,128,128)),CornerRadius=new CornerRadius(5)};
-            column.Children.Add(new Border{Height=Math.Max(3,ms/max*98),VerticalAlignment=VerticalAlignment.Bottom,Background=Accent,Opacity=ms>0?1:.2,CornerRadius=new CornerRadius(5)});
-            ToolTipService.SetToolTip(column,$"{key} · {Core.Clock(ms/1000)} · {day.I("tracks")} pistas");chart.Children.Add(column);
-        }
-        var graph=new ScrollViewer{Content=chart,HorizontalScrollMode=ScrollMode.Enabled,HorizontalScrollBarVisibility=ScrollBarVisibility.Auto,VerticalScrollMode=ScrollMode.Disabled};
-        Section(sheet,"Tu actividad · últimos 30 días",metrics,graph,ButtonFor("Ver todos los días",()=>Go("Actividad")));
-        var recent=Stack(5);
-        foreach(var x in Core.Get("history").EnumerateArray().Reverse().Take(6)){
-            var b=ButtonFor("▷    "+x.S("display_label"),()=>Replay(x));b.HorizontalAlignment=HorizontalAlignment.Stretch;b.HorizontalContentAlignment=HorizontalAlignment.Left;recent.Children.Add(b);
-        }
-        if(recent.Children.Count==0)recent.Children.Add(Label("Tu historial aparecerá al terminar la primera pista."));
-        Section(sheet,"Escuchado recientemente",recent);
-        foreach(var (field,title) in new[]{("artists","Artistas favoritos"),("albums","Álbumes más escuchados")}){
-            var top=data.GetProperty(field).EnumerateArray().Select(x=>x[0].ToString()+"    ·    "+Core.Clock(x[1].GetDouble()/1000));
-            if(top.Any())Section(sheet,title,Label(string.Join("\n",top)));
-        }
-    }
     bool showLyrics=true, hasLyrics;
     void WireAlbum()
     {
@@ -73,7 +39,8 @@ public sealed partial class MainWindow
 
     void ShowAlbum(bool expanded)
     {
-        Body.Visibility=Deck.Visibility=expanded?Visibility.Collapsed:Visibility.Visible;
+        Body.Visibility=Visible(!expanded);
+        LayoutShell();
         Immersive.Visibility=expanded?Visibility.Visible:Visibility.Collapsed;
         Surface();
         if(!expanded){
@@ -139,7 +106,7 @@ public sealed partial class MainWindow
         NowPlay.Content=Play.Content;NowMute.Content=Mute.Content;
         ToolTipService.SetToolTip(NowMix,ToolTipService.GetToolTip(Mix));
         ToolTipService.SetToolTip(NowLoop,ToolTipService.GetToolTip(Loop));
-        ToolTipService.SetToolTip(NowVolume,state.S("volumeMode"));
+
         ToolTipService.SetToolTip(NowArtist,string.Join(" · ",new[]{Artist.Text,state.S("year"),state.S("genre")}.Where(s=>s.Length!=0)));
         UpdateLyrics();
     }
@@ -245,7 +212,7 @@ public sealed partial class MainWindow
             case VirtualKey.Space:Run(new{op="toggle"});break;
             case VirtualKey.N:Cmd("next");break;
             case VirtualKey.P:Cmd("prev");break;
-            case VirtualKey.B:Run(new{op="bit"});break;
+            case VirtualKey.B:ChangeBit();break;
             case VirtualKey.M:Run(new{op="mute"});break;
             case VirtualKey.R:Run(new{op="rg"});break;
             case VirtualKey.A:Run(new{op="analyze"});break;
