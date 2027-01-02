@@ -1103,6 +1103,9 @@ mod tests {
             r: &StreamRequest,
             src: RenderSource,
         ) -> AudioResult<Box<dyn OutputStream>> {
+            if r.device.as_deref() == Some("shared-only") && !r.shared_mode {
+                return Err(AudioError::ExclusiveNotAllowed);
+            }
             *self.0.lock().unwrap() = Some(src);
             Ok(Box::new(ManualStream(
                 self.0.clone(),
@@ -1110,8 +1113,8 @@ mod tests {
                     sample_rate: r.format.sample_rate,
                     channels: r.format.channels,
                     container: audio_core::ContainerFormat::S32,
-                    bit_perfect: true,
-                    exclusive: true,
+                    bit_perfect: !r.shared_mode,
+                    exclusive: !r.shared_mode,
                     timing_mode: r.timing_mode,
                     hardware_volume_supported: false,
                     buffer_frames: 128,
@@ -1134,6 +1137,67 @@ mod tests {
         }
     }
 
+    #[test]
+    fn shared_only_output_reopens_on_pcm_keeps_pause_and_never_reports_bit_perfect() {
+        let path = write_test_wav(48000, 48000);
+        let sink = Arc::new(std::sync::Mutex::new(None));
+        let mut app = App::new(
+            Player::new(Box::new(ManualBackend(sink.clone()))),
+            PlaybackOptions {
+                system_output: true,
+                device: Some("shared-only".into()),
+                bit_perfect: true,
+                software_volume: 0.23,
+                ..Default::default()
+            },
+            vec![path.clone()],
+        );
+        app.start_track(0);
+        assert!(!app.opts.bit_perfect);
+        let _ = read(&sink, 4800);
+        let p = app.playback.as_ref().unwrap();
+        assert!(!p.negotiated().exclusive && !p.signal_path().bit_perfect_verified);
+        assert_eq!(p.volume(), 1.0);
+        p.pause();
+        let position = p.position_secs();
+        assert!(position >= 0.09);
+        app.toggle_bit_perfect();
+        let p = app.playback.as_ref().unwrap();
+        assert!(p.is_paused() && !p.negotiated().exclusive);
+        assert!((p.position_secs() - position).abs() < 0.005);
+        drop(app);
+        let _ = fs::remove_file(path);
+    }
+    #[cfg(windows)]
+    #[test]
+    fn windows_endpoint_keys_and_reconnect_update_telemetry_without_a_dac() {
+        use audio_core::backend::wasapi::endpoint::Reading;
+        let mut app = App::new(
+            Player::new(Box::new(DummyBackend)),
+            PlaybackOptions {
+                system_output: true,
+                ..Default::default()
+            },
+            vec![],
+        );
+        let mut frame = [0.; 76];
+        for (id, level, muted) in [
+            ("speakers", 0.5, false),
+            ("speakers", 0.85, true),
+            ("headset", 0.33, false),
+        ] {
+            app.observe_output(Reading {
+                id: id.into(),
+                level: Some(level),
+                muted,
+                hardware: false,
+                fallback: false,
+            });
+            app.telemetry(&mut frame);
+            assert_eq!((frame[71], frame[72]), (level, muted as u8 as f32));
+        }
+        assert!(!app.opts.bit_perfect);
+    }
     fn session(paths: Vec<PathBuf>, bit_perfect: bool) -> (App, Sink) {
         let sink = Arc::new(std::sync::Mutex::new(None));
         let mut app = App::new(

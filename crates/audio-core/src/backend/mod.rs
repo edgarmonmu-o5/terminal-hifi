@@ -231,6 +231,11 @@ pub trait OutputStream: Send {
     /// Indica si la reproducción terminó de forma natural o fue detenida.
     fn is_finished(&self) -> bool;
 
+    /// Actual endpoint, including when the default was selected implicitly.
+    fn endpoint_id(&self) -> Option<&str> {
+        None
+    }
+
     /// Consulta el volumen físico actual del DAC (`[0.0, 1.0]`) si lo soporta.
     fn hardware_volume(&self) -> Option<f32> {
         None

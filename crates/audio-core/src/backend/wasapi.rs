@@ -1,4 +1,4 @@
-//! Backend de salida bit-perfect para Windows mediante **WASAPI Modo Exclusivo**
+//! WASAPI para Windows. Salida compartida con conversión automática de PCM o modo exclusivo
 //! con soporte para:
 //! - Temporización dual: **`EventsExclusive`** (mínima latencia) y **`PollingExclusive`**
 //!   (máxima compatibilidad con DACs USB).
@@ -286,6 +286,10 @@ impl OutputStream for WasapiStream {
         self.shared.finished.load(Ordering::Acquire)
     }
 
+    fn endpoint_id(&self) -> Option<&str> {
+        Some(&self.device_id)
+    }
+
     fn hardware_volume(&self) -> Option<f32> {
         if !self.negotiated.hardware_volume_supported {
             return None;
@@ -515,11 +519,12 @@ fn render_thread_main(
                     WasapiTimingMode::Events => 2,
                     WasapiTimingMode::Polling => 6,
                 };
-                if if shared_mode {
+                let drained = if shared_mode {
                     shared_drain >= buf_frames
                 } else {
                     drain_periods >= target_drain
-                } {
+                };
+                if drained {
                     return Ok(true);
                 }
             } else {

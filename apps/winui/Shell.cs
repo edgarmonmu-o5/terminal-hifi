@@ -41,10 +41,11 @@ public sealed partial class MainWindow
         Side(0);
     }
     void ChangeBit(){
+        bool requesting=!state.B("bit");
         if(Run(new{op="bit"})){
             state=Core.Get("state");
             if(page is "Audio y DSP" or "Configuración")Go(page);
-            if(!state.B("bit")&&frame[73]!=1)Warn("Salida compartida activa. Consulta la ruta de señal.");
+            if(requesting&&!state.B("bit"))Warn("El dispositivo rechazó Bit-Perfect. Se usa la salida compartida.");
         }
     }
     void ChooseOutput(){
@@ -77,6 +78,8 @@ public sealed partial class MainWindow
         PlayerColumn.Width=new GridLength(compact?0:Math.Clamp(w*.209,253,348));
         Deck.Visibility=Visible(!expanded&&!compact);
         SmallDeck.Visibility=Visible(!expanded&&compact);
+        SmallVolume.Visibility=Visible(w>=430);
+        SmallPercent.Visibility=Visible(w>=500);
         Hamburger.Visibility=Visible(!rail);
         BrandName.Visibility=Visible(w>=700);
         TopBar.ColumnDefinitions[0].Width=new GridLength(w<700?36:Math.Clamp(w*.265,180,510));
@@ -160,12 +163,12 @@ public sealed partial class MainWindow
     }
     void SyncVolume(){
         bool fixedVolume=state.B("fixedVolume");
-        Volume.IsEnabled=NowVolume.IsEnabled=!fixedVolume;
+        SmallVolume.IsEnabled=Volume.IsEnabled=NowVolume.IsEnabled=!fixedVolume;
         var tip=fixedVolume?"El DAC no ofrece volumen físico. Desactiva Bit-Perfect para ajustar el nivel.":state.S("volumeMode");
-        ToolTipService.SetToolTip(Volume,tip);ToolTipService.SetToolTip(NowVolume,tip);
+        ToolTipService.SetToolTip(Volume,tip);ToolTipService.SetToolTip(NowVolume,tip);ToolTipService.SetToolTip(SmallVolume,tip);
         if(!movingVolume&&wall.Elapsed.TotalSeconds-volumeEdit>.24){
             sync=true;
-            NowVolume.Value=Volume.Value=Math.Round(frame[71]*100);
+            SmallVolume.Value=NowVolume.Value=Volume.Value=Math.Round(frame[71]*100);
             sync=false;
         }
         Percent.Text=$"{Volume.Value:0}%";

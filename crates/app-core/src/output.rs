@@ -83,15 +83,19 @@ impl App {
         else {
             return;
         };
-        let Some(mut next) = next else {
+        let Some(next) = next else {
             self.output.reading = None;
             return;
         };
+        self.observe_output(next);
+    }
+    pub(crate) fn observe_output(&mut self, mut next: Reading) {
         let changed = self
-            .output
-            .reading
+            .playback
             .as_ref()
-            .is_some_and(|prev| prev.id != next.id);
+            .and_then(|p| p.endpoint_id())
+            .or_else(|| self.output.reading.as_ref().map(|r| r.id.as_str()))
+            .is_some_and(|id| id != next.id);
         if next.fallback {
             self.opts.device = None;
             self.watch_device();
@@ -110,6 +114,16 @@ impl App {
             next.muted = prev.muted;
         }
         let switch = changed || next.fallback;
+        // Returning from a transient endpoint outage must not leave a second,
+        // hidden software attenuator in the shared PCM path.
+        if next.level.is_some()
+            && self.windows_endpoint()
+            && let Some(p) = &mut self.playback
+            && !p.negotiated().exclusive
+            && p.volume() != 1.0
+        {
+            let _ = p.set_volume(1.0);
+        }
         self.output.reading = Some(next);
         if switch || lost {
             // The new default can be a Bluetooth headset. Never carry an

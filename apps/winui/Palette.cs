@@ -55,7 +55,6 @@ public sealed partial class MainWindow
         BackdropHost.Background=glass;
         Rail.Background=SmallDeck.Background=Deck.Background=deckGlass;
         Panel.Background=panelGlass;
-        Deck.Background=deckGlass;
         Rail.BorderBrush=SmallDeck.BorderBrush=Panel.BorderBrush=Deck.BorderBrush=edges;
         // Shared brushes cover already materialized rows, sliders and charts.
         foreach(string key in new[]{"AccentFillColorDefaultBrush","SliderTrackValueFill","SliderThumbBackground",
@@ -86,9 +85,13 @@ public sealed partial class MainWindow
             panelColor=panelColor*.34f+new Vector3(14,15,18);
             barColor=barColor*.30f+new Vector3(12,13,17);
         }
+        // Let the cover light the centre of the window. Keep the edges
+        // darker to separate the translucent navigation and player panels.
+        bool navy=dark&&!expanded&&config.S("theme")!="midnight";
+        if(navy)baseColor=baseColor*.52f+new Vector3(4,5,9);
         glass.Color=Paint(baseColor,255-transparency*97);
-        panelGlass.Color=Paint(panelColor,215-transparency*160);
-        deckGlass.Color=Paint(barColor,244-transparency*142);
+        panelGlass.Color=Paint(panelColor,(navy?162:215)-transparency*(navy?112:160));
+        deckGlass.Color=Paint(barColor,(navy?178:244)-transparency*(navy?110:142));
         edges.Color=Paint(dark?colors.Highlight:colors.Canvas,42);
         Accent.Color=Paint(dark?colors.Highlight:colors.Canvas);
         if(AppWindowTitleBar.IsCustomizationSupported()){
@@ -146,6 +149,11 @@ public sealed partial class MainWindow
                 Center=new Vector2(w*x,h*y),RadiusX=w*radius,RadiusY=h*radius
             };
             args.DrawingSession.FillRectangle(0,0,w,h,glow);
+        }
+        if(dark&&page!="Reproducción"){
+            Pool(colors.Glow,210,.62f+.08f*MathF.Cos(phase),.25f,.49f);
+            Pool(colors.Lower,200,.23f+.07f*MathF.Sin(phase),.84f,.54f);
+            return;
         }
         Pool(colors.Glow,185,.54f+.09f*MathF.Cos(phase),.16f,1.04f);
         Pool(colors.Lower,176,.30f+.06f*MathF.Sin(phase),.88f,.62f);

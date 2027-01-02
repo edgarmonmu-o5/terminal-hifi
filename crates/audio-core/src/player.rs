@@ -1406,6 +1406,10 @@ impl Playback {
         self.muted
     }
 
+    pub fn endpoint_id(&self) -> Option<&str> {
+        self.stream.as_ref()?.endpoint_id()
+    }
+
     /// Indica si el modo Bit-Perfect está activado en esta sesión.
     pub fn is_bit_perfect_enabled(&self) -> bool {
         self.dsp_params.bit_perfect

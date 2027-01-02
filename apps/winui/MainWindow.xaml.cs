@@ -73,8 +73,12 @@ public sealed partial class MainWindow : Window
         Queue.Click+=(_,_)=>Go("Cola");Eq.Click+=(_,_)=>Go("Audio y DSP");
         Badge.Click+=(_,_)=>Signal();
         WireAlbum();
-        BindTransport(Progress,Volume);
-        BindTransport(NowProgress,NowVolume);
+        SmallMute.Click+=(_,_)=>Run(new{op="mute"});
+        BindVolume(Volume);
+        BindVolume(NowVolume);
+        BindVolume(SmallVolume);
+        BindProgress(Progress);
+        BindProgress(NowProgress);
         Root.SizeChanged+=(_,_)=>LayoutShell();
         Root.Loaded+=(_,_)=>{
             var args=Environment.GetCommandLineArgs().Skip(1).Where(p=>File.Exists(p)||Directory.Exists(p)).ToArray();
@@ -95,18 +99,22 @@ public sealed partial class MainWindow : Window
         }catch(Exception e){App.Log(e);}
         Close();
     }
-    void BindTransport(Slider progress,Slider volume)
+    void BindVolume(Slider volume)
     {
         volume.AddHandler(UIElement.PointerPressedEvent,new PointerEventHandler((_,_)=>movingVolume=true),true);
         volume.AddHandler(UIElement.PointerCaptureLostEvent,new PointerEventHandler((_,_)=>movingVolume=false),true);
         volume.AddHandler(UIElement.PointerReleasedEvent,new PointerEventHandler((_,_)=>movingVolume=false),true);
+        volume.AddHandler(UIElement.PointerCanceledEvent,new PointerEventHandler((_,_)=>movingVolume=false),true);
         volume.ValueChanged+=(_,e)=>{
             if(sync)return;
             volumeEdit=wall.Elapsed.TotalSeconds;
-            sync=true;NowVolume.Value=Volume.Value=e.NewValue;sync=false;
+            sync=true;SmallVolume.Value=NowVolume.Value=Volume.Value=e.NewValue;sync=false;
             Percent.Text=$"{e.NewValue:0}%";
             Run(new{op="volume",value=e.NewValue/100});
         };
+    }
+    void BindProgress(Slider progress)
+    {
         void SeekEnd(){
             if(!dragging)return;
             dragging=false;

@@ -33,13 +33,19 @@ public sealed partial class MainWindow
         catch(InvalidOperationException e){sheet.Children.Add(Label("Salida de audio no disponible · "+e.Message));}
         int active=devices.FindIndex(d=>d.S("id")==config.S("device"))+1;
         var selector=Choice(devices.Select(d=>d.S("name")).Prepend("Automático · seguir a Windows"),active);
-        selector.SelectionChanged+=(_,_)=>{int i=selector.SelectedIndex;if(i>=0)Run(new{op="device",text=i==0?"":devices[i-1].S("id")});};
         var toggle=new ToggleSwitch{OnContent="Bit-Perfect solicitado",OffContent="Automático · DSP de 64 bits",IsOn=config.B("bit_perfect")};
-        toggle.Toggled+=(_,_)=>{Run(new{op="bit"});Go(page);};
+        selector.SelectionChanged+=(_,_)=>{
+            int i=selector.SelectedIndex;
+            if(i>=0&&Run(new{op="device",text=i==0?"":devices[i-1].S("id")})){
+                state=Core.Get("state");
+                toggle.IsOn=state.B("bit");
+            }
+        };
+        toggle.Toggled+=(_,_)=>{if(toggle.IsOn!=Core.Get("state").B("bit"))ChangeBit();};
         Section(sheet,"Dispositivo de salida",Pan(Line(selector,ButtonFor("Ruta de señal",Signal))),toggle,Label("En automático se utiliza la salida de Windows, incluidos audífonos Bluetooth. Activa Bit-Perfect para solicitar acceso exclusivo. El distintivo verde confirma la ruta.",13));
     }
     void Audio(){
-        Tool("Ruta de señal",Signal);Tool("Analizar ReplayGain",()=>Run(new{op="analyze"}));Tool("Ayuda",()=>Go("Ayuda"));
+        Tool("Analizar ReplayGain",()=>Run(new{op="analyze"}));Tool("Ayuda",()=>Go("Ayuda"));
         var sheet=Sheet();Output(sheet);
         var eq=config.GetProperty("eq");var db=eq.GetProperty("db");
         var strip=Horizontal(5);

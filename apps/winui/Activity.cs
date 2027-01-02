@@ -85,11 +85,12 @@ public sealed partial class MainWindow
         var sheet=Sheet();
         var metrics=new Grid{ColumnSpacing=12};
         void Card(string title,string number,string glyph){
-            var content=Stack(8);
+            var content=Stack(12);
             var label=Label(title,13,true);label.Opacity=.77;
-            content.Children.Add(label);content.Children.Add(Label(number,25,true));
-            var inside=new Grid{MinHeight=82};
-            inside.Children.Add(new FontIcon{Glyph=glyph,FontSize=55,Opacity=.095,HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Bottom});
+            content.Children.Add(label);content.Children.Add(Label(number,28,true));
+            var inside=new Grid{MinHeight=116};
+            content.VerticalAlignment=VerticalAlignment.Center;
+            inside.Children.Add(new FontIcon{Glyph=glyph,FontSize=74,Opacity=.095,HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Bottom});
             inside.Children.Add(content);
             var card=new Border{Child=inside,CornerRadius=new CornerRadius(13),Padding=new Thickness(14,16,12,8),
                 Background=Brush(Ink(22,160,184,205)),BorderBrush=Brush(Ink(46,168,190,211)),BorderThickness=new Thickness(1)};
@@ -100,7 +101,7 @@ public sealed partial class MainWindow
         Card("Tiempo total",ListeningTime(data.GetProperty("total_ms").GetDouble()),"\uE823");
         Card("Pistas reproducidas",data.I("total_tracks").ToString("N0",Spanish),"\uE93C");
         Card("Artistas escuchados",data.I("total_artists").ToString("N0",Spanish),"\uE716");
-        metrics.MinWidth=482;
+        metrics.MinWidth=610;
         var cards=Pan(metrics);cards.HorizontalContentAlignment=HorizontalAlignment.Stretch;
         sheet.Children.Add(cards);
         var summary=Label($"{data.S("active_days")} días con música     ·     Racha actual de {data.S("streak")} días",13);

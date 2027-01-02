@@ -14,6 +14,11 @@ public sealed partial class MainWindow
             var menu=ActionsFor(new ListView(),new MusicRow{Kind=kind,Album=1,Id=1});
             if(menu==null||menu.Items.Count<3)throw new InvalidOperationException("Menú contextual "+kind);
         }
+        // Simulate the same frame read on an idle endpoint without writing to Windows.
+        frame[71]=.37f;volumeEdit=-1;
+        SyncVolume();
+        if(Volume.Value!=37||SmallVolume.Value!=37||NowVolume.Value!=37||Percent.Text!="37%")
+            throw new InvalidOperationException("Volumen en reposo");
         Side(1);Side(2);Side(0);
         Go("Reproducción");
         await openingPage;
