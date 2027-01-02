@@ -18,6 +18,7 @@ public sealed partial class MainWindow : Window
     readonly DispatcherTimer timer=new(){Interval=TimeSpan.FromMilliseconds(1000.0/60)};
     readonly string[] pages={"Inicio","Álbumes","Artistas","Canciones","Géneros","Carpetas","Colecciones","Playlists","Cola","Historial","Audio y DSP"};
     readonly string[] icons={"\uE80F","\uE93C","\uE716","\uE8D6","\uE8EC","\uE8B7","\uE8F1","\uE90B","\uE8FD","\uE81C","\uE9E9"};
+    string[] navPages=Array.Empty<string>();
     JsonElement state,config;
     string page="",previous="Inicio",currentPath="",entry="",notice="";
     int generation,cycle;
@@ -41,20 +42,22 @@ public sealed partial class MainWindow : Window
         BackdropHost.Children.Add(Wash);MeterHost.Children.Add(Mini);
         App.Trace("Win2D");
         hwnd=WindowNative.GetWindowHandle(this);
-        AppWindow.Resize(new SizeInt32(1240,820));
+        AppWindow.Resize(new SizeInt32(1480,926));
         Core.Start(hwnd);
         App.Trace("Motor Rust");
         config=Core.Get("config");state=Core.Get("state");
         InitPalette();
         App.Trace("Tema");
         Root.ActualThemeChanged+=(_,_)=>Surface();
-        for(int i=0;i<pages.Length;i++)
+        WireShell();
+        navPages=pages.Where(n=>n!="Cola"&&n!="Historial").ToArray();
+        for(int i=0;i<navPages.Length;i++)
         {
             var row=Horizontal(13); row.Margin=new Thickness(1,7,0,7);
-            row.Children.Add(new FontIcon{Glyph=icons[i],FontSize=16});row.Children.Add(Label(pages[i],14));
+            row.Children.Add(new FontIcon{Glyph=icons[Array.IndexOf(pages,navPages[i])],FontSize=16});row.Children.Add(Label(navPages[i],14));
             Nav.Items.Add(row);
         }
-        Nav.SelectionChanged+=(_,_)=>{if(!navSync&&Nav.SelectedIndex>=0)Go(pages[Nav.SelectedIndex]);};
+        Nav.SelectionChanged+=(_,_)=>{if(!navSync&&Nav.SelectedIndex>=0)Go(navPages[Nav.SelectedIndex]);};
         Prefs.Click+=(_,_)=>Go("Configuración"); Palette.Click+=(_,_)=>Go("Paleta");
         Back.Click+=(_,_)=>Go(previous);Search.TextChanged+=(_,_)=>{if(!changingText)SearchChanged();};
         Search.KeyDown+=(_,e)=>{if(e.Key==Windows.System.VirtualKey.Enter){SubmitSearch();e.Handled=true;}};
@@ -67,12 +70,12 @@ public sealed partial class MainWindow : Window
         Stop.Click+=(_,_)=>Cmd("stop");Mute.Click+=(_,_)=>Run(new{op="mute"});
         Mix.Click+=(_,_)=>Shuffle();Loop.Click+=(_,_)=>Repeat();
         ExpandArt.Click+=(_,_)=>ExpandAlbum();
-        Queue.Click+=(_,_)=>Go("Cola");Words.Click+=(_,_)=>{showLyrics=true;Go("Reproducción");};Eq.Click+=(_,_)=>Go("Audio y DSP");
+        Queue.Click+=(_,_)=>Go("Cola");Eq.Click+=(_,_)=>Go("Audio y DSP");
         Badge.Click+=(_,_)=>Signal();
         WireAlbum();
         BindTransport(Progress,Volume);
         BindTransport(NowProgress,NowVolume);
-        Root.SizeChanged+=(_,e)=>{if(page=="Reproducción")ArrangeAlbum();else Sidebar(e.NewSize.Width>=940);Search.Width=e.NewSize.Width<900?155:238;ExpandArt.Width=ExpandArt.Height=e.NewSize.Width<760?42:76;};
+        Root.SizeChanged+=(_,_)=>LayoutShell();
         Root.Loaded+=(_,_)=>{
             var args=Environment.GetCommandLineArgs().Skip(1).Where(p=>File.Exists(p)||Directory.Exists(p)).ToArray();
             if(args.Length>0)Run(new{op="open",paths=args});
@@ -107,7 +110,16 @@ public sealed partial class MainWindow : Window
     }
     void BindTransport(Slider progress,Slider volume)
     {
-        volume.ValueChanged+=(_,e)=>{if(!sync)Run(new{op="volume",value=e.NewValue/100});};
+        volume.AddHandler(UIElement.PointerPressedEvent,new PointerEventHandler((_,_)=>movingVolume=true),true);
+        volume.AddHandler(UIElement.PointerCaptureLostEvent,new PointerEventHandler((_,_)=>movingVolume=false),true);
+        volume.AddHandler(UIElement.PointerReleasedEvent,new PointerEventHandler((_,_)=>movingVolume=false),true);
+        volume.ValueChanged+=(_,e)=>{
+            if(sync)return;
+            volumeEdit=wall.Elapsed.TotalSeconds;
+            sync=true;NowVolume.Value=Volume.Value=e.NewValue;sync=false;
+            Percent.Text=$"{e.NewValue:0}%";
+            Run(new{op="volume",value=e.NewValue/100});
+        };
         void SeekEnd(){
             if(!dragging)return;
             dragging=false;
@@ -119,7 +131,6 @@ public sealed partial class MainWindow : Window
         progress.ValueChanged+=(_,e)=>{if(!sync&&!dragging)Seek(e.NewValue);};
     }
     void Seek(double seconds){lastSeek=wall.Elapsed.TotalSeconds;Run(new{op="seek",value=seconds});}
-    void Sidebar(bool show){Pane.Width=new GridLength(show?206:0);Rail.Visibility=show?Visibility.Visible:Visibility.Collapsed;}
     void ExpandAlbum()=>Go(page=="Reproducción"?previous:"Reproducción");
     void Shuffle()=>Cmd("shuffle "+(state.S("shuffle") switch{"track"=>"album","album"=>"off",_=>"track"}));
     void Repeat()=>Cmd("repeat "+(state.S("repeat") switch{"one"=>"all","all"=>"off",_=>"one"}));
@@ -165,14 +176,14 @@ public sealed partial class MainWindow : Window
         Song.Text=state.S("title");Artist.Text=string.Join("  ·  ",new[]{state.S("artist"),state.S("album")}.Where(x=>x.Length>0));
         Format.Text=state.S("format");Clock.Text=Core.Clock(frame[68]);Duration.Text=Core.Clock(frame[69]);
         Play.Content=frame[70]==2?"\uE769":"\uE768";Mute.Content=frame[72]==1?"\uE74F":"\uE767";
-        sync=true;NowVolume.Value=Volume.Value=frame[71]*100;sync=false;
-        ToolTipService.SetToolTip(Volume,state.S("volumeMode"));
+        SyncVolume();
+        RefreshSide();
         string shuffle=state.S("shuffle"),repeat=state.S("repeat");
         Mix.Opacity=shuffle=="off"?.52:1;Loop.Opacity=repeat=="off"?.52:1;
         Mix.Content=shuffle=="album"?"\uE93C":"\uE8B1";Loop.Content=repeat=="one"?"\uE8ED":"\uE8EE";
         ToolTipService.SetToolTip(Mix,"Aleatorio · "+shuffle);ToolTipService.SetToolTip(Loop,"Repetir · "+repeat);
         Badge.Content=frame[73]==1?"●  BIT-PERFECT":state.B("bit")?"SIN VERIFICAR":"DSP 64";
-        Badge.Foreground=frame[73]==1?Accent:Brush(dark?Colors.White:Colors.Black);
+        Badge.Foreground=frame[73]==1?Brush(dark?Colors.LightGreen:Colors.DarkGreen):Brush(dark?Colors.White:Colors.Black);
         if(scan&&frame[75]==0&&page is "Inicio" or "Canciones" or "Álbumes" or "Artistas" or "Géneros" or "Carpetas")Go(page);
         scan=frame[75]!=0;Status.Text=wall.Elapsed.TotalSeconds<until?notice:scan?"Actualizando biblioteca…":state.S("status");
         if(page=="Reproducción")UpdateAlbum();

@@ -275,7 +275,7 @@ impl SignalPathInfo {
             parts.join(" · ")
         };
 
-        let backend = if p.output_backend.starts_with("WASAPI") {
+        let backend = if p.exclusive_mode && p.output_backend.starts_with("WASAPI") {
             format!("{} ({})", p.output_backend, p.timing_mode.label())
         } else {
             p.output_backend.clone()
@@ -298,7 +298,11 @@ impl SignalPathInfo {
                 p.output_sample_rate,
                 p.output_container,
                 p.output_container.valid_bits(),
-                p.volume_mode.label()
+                if !p.exclusive_mode && p.output_backend == "WASAPI" {
+                    "Windows"
+                } else {
+                    p.volume_mode.label()
+                }
             )
         };
 

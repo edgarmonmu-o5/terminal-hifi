@@ -182,6 +182,8 @@ pub struct StreamRequest {
     /// Permite negociar una frecuencia alternativa exclusiva si el DAC rechaza la original
     /// (solo usado cuando el usuario habilita modo DSP o fallback de remuestreo).
     pub allow_rate_fallback: bool,
+    /// PCM with the Windows mixer. Never set on an exclusive or DoP request.
+    pub shared_mode: bool,
 }
 
 impl StreamRequest {
@@ -193,6 +195,7 @@ impl StreamRequest {
             buffer_ms: 20,
             timing_mode: WasapiTimingMode::Events,
             allow_rate_fallback: false,
+            shared_mode: false,
         }
     }
 }
@@ -227,6 +230,11 @@ pub trait OutputStream: Send {
 
     /// Indica si la reproducción terminó de forma natural o fue detenida.
     fn is_finished(&self) -> bool;
+
+    /// Actual endpoint, including when the default was selected implicitly.
+    fn endpoint_id(&self) -> Option<&str> {
+        None
+    }
 
     /// Consulta el volumen físico actual del DAC (`[0.0, 1.0]`) si lo soporta.
     fn hardware_volume(&self) -> Option<f32> {

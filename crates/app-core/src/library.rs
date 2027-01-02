@@ -352,6 +352,27 @@ impl App {
             self.play_tracks(vec![t]);
         }
     }
+    pub(crate) fn queue_tracks(&mut self, items: Vec<Track>, next: bool) -> Result<()> {
+        let entries: Vec<_> = items
+            .into_iter()
+            .filter(|t| t.available)
+            .map(QueueEntry::from_track)
+            .collect();
+        if entries.is_empty() {
+            return Err("Sin pistas disponibles".into());
+        }
+        let start = if next {
+            (self.current_idx + 1).min(self.queue.len())
+        } else {
+            self.queue.len()
+        };
+        self.queue.splice(start..start, entries);
+        self.refresh();
+        if self.playback.as_ref().is_none_or(|p| p.is_finished()) {
+            self.start_track(start);
+        }
+        Ok(())
+    }
     pub fn play_tracks(&mut self, items: Vec<Track>) {
         let queue: Vec<_> = items
             .into_iter()
@@ -626,18 +647,14 @@ impl App {
                 };
                 self.play_tracks(t);
             }
-            "enqueue" | "play-next" => {
-                let e = QueueEntry::from_track(db.track(id(&mut args)?)?);
-                let i = if op == "enqueue" {
-                    self.queue.len()
+            "enqueue" | "play-next" | "enqueue-album" | "next-album" => {
+                let id = id(&mut args)?;
+                let tracks = if op.ends_with("-album") {
+                    db.album(id)?
                 } else {
-                    (self.current_idx + 1).min(self.queue.len())
+                    vec![db.track(id)?]
                 };
-                self.queue.insert(i, e);
-                self.refresh();
-                if self.playback.is_none() {
-                    self.start_track(i);
-                }
+                self.queue_tracks(tracks, matches!(op, "play-next" | "next-album"))?;
             }
             "qmove" => self.edit(pos(&mut args)?, Some(pos(&mut args)?))?,
             "qremove" => self.edit(pos(&mut args)?, None)?,
@@ -705,6 +722,10 @@ impl App {
             "next" => self.next_track(),
             "prev" => self.prev_track(),
             "stop" => {
+                #[cfg(windows)]
+                self.cancel_retry();
+                self.current_signal_path = None;
+                self.status_message = "Detenido".into();
                 self.count_audio(true);
                 if let Some(p) = self.playback.take() {
                     p.stop()?;

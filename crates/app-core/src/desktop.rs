@@ -13,6 +13,15 @@ use std::path::{Path, PathBuf};
 pub fn init(hwnd: usize) -> Result<App> {
     let cfg = Config::read()?;
     let mut app = App::new(Player::with_default_backend()?, cfg.options(), vec![]);
+    #[cfg(windows)]
+    {
+        app.opts.system_output = true;
+        app.opts.bit_perfect = cfg
+            .winui_bit_perfect
+            .unwrap_or(cfg.bit_perfect && cfg.device.is_some());
+        app.opts.allow_resample_fallback = !app.opts.bit_perfect;
+        app.watch_device();
+    }
     app.attach(cfg, true)?;
     app.browser.close();
     if hwnd != 0 {
@@ -118,12 +127,21 @@ impl App {
             } else {
                 2.
             };
-            out[71] = p.volume();
+            if !p.is_finished() {
+                out[71] = p.volume();
+            }
             out[72] = p.is_muted() as u8 as f32;
             out[73] = self
                 .current_signal_path
                 .as_ref()
                 .is_some_and(|s| s.bit_perfect_verified) as u8 as f32;
+        }
+        #[cfg(windows)]
+        if let Some(level) = self.endpoint_level() {
+            out[71] = level;
+            if self.endpoint_muted() {
+                out[72] = 1.;
+            }
         }
         out[74] = self.current_idx as f32;
         out[75] = self.library.scanning() as u8 as f32;
@@ -179,9 +197,11 @@ impl App {
             "format":format,"signal":stages,"entry":item.map(|i|i.source.entry),
             "shuffle":self.state.config.shuffle,"repeat":self.state.config.repeat,
             "status":self.status_message,"scan":self.library.message,"bit":self.opts.bit_perfect,
-            "volumeMode":self.playback.as_ref().map(|p|p.volume_mode().label()),
+            "volumeMode":if self.windows_endpoint() && !self.opts.bit_perfect {Some("Volumen de Windows")} else {self.playback.as_ref().map(|p|p.volume_mode().label())},
+            "fixedVolume":self.playback.as_ref().is_some_and(|p|!p.is_finished() && p.volume_mode()==audio_core::VolumeControlMode::LockedBitPerfect),
+            "device":self.opts.device,"output":self.playback.as_ref().map(|p|&p.negotiated().device_name),
             "eq":self.eq_enabled(),"band":self.eq_band,
-            "queueSize":self.queue.len(),"selection":self.queue_selected
+            "revision":self.queue_revision,"queueSize":self.queue.len(),"selection":self.queue_selected
         })
     }
     pub fn request(&mut self, v: Value) -> Result<Value> {
@@ -277,6 +297,14 @@ impl App {
             "device" => {
                 let dev = text()?;
                 self.opts.device = (!dev.is_empty()).then_some(dev);
+                #[cfg(windows)]
+                {
+                    if self.windows_endpoint() {
+                        self.opts.bit_perfect = false;
+                        self.opts.allow_resample_fallback = true;
+                    }
+                    self.watch_device();
+                }
                 self.reopen();
             }
             "open" | "append" => {
@@ -322,11 +350,17 @@ impl App {
             "toggle" => self.toggle_pause(),
             "mute" => self.toggle_mute(),
             "volume" => {
+                let target = x()?.clamp(0., 1.) as f32;
+                #[cfg(windows)]
+                if self.write_level(target) {
+                    return Ok(Value::Null);
+                }
                 let now = self
                     .playback
                     .as_ref()
+                    .filter(|p| !p.is_finished())
                     .map_or(self.opts.software_volume, |p| p.volume());
-                self.adjust_volume(x()?.clamp(0., 1.) as f32 - now);
+                self.adjust_volume(target - now);
             }
             "bit" => self.toggle_bit_perfect(),
             "timing" => self.toggle_wasapi_timing(),

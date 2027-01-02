@@ -12,6 +12,8 @@ pub struct Summary {
     pub active_days: usize,
     pub streak: usize,
     pub total_ms: u64,
+    pub total_tracks: u64,
+    pub total_artists: u64,
     pub artists: Vec<(String, u64)>,
     pub albums: Vec<(String, u64)>,
 }
@@ -68,7 +70,14 @@ impl Library {
         let top = |field: &str| -> Result<Vec<(String, u64)>> {
             Ok(self.db.prepare(&format!("SELECT {field},sum(ms) AS duration FROM listening_v1 WHERE {field}<>'' GROUP BY {field} ORDER BY duration DESC,{field} LIMIT 10"))?.query_map([],|r|Ok((r.get(0)?,r.get(1)?)))?.collect::<rusqlite::Result<_>>()?)
         };
+        // A play that crosses midnight contributes time to both dates but
+        // only one playback to the lifetime total. Top lists are capped at 10.
+        let (total_tracks,total_artists)=self.db.query_row(
+            "SELECT count(DISTINCT play), count(DISTINCT nullif(trim(artist), '') COLLATE NOCASE) FROM listening_v1",
+            [],|row|Ok((row.get(0)?,row.get(1)?)))?;
         Ok(Summary {
+            total_tracks,
+            total_artists,
             active_days: days.len(),
             days,
             streak,
@@ -96,6 +105,7 @@ fn midnight_streak_and_counts() -> Result<()> {
         (s.days[0].ms, s.days[0].tracks, s.days[1].ms),
         (700, 2, 400)
     );
+    assert_eq!((s.total_tracks, s.total_artists), (2, 2));
     assert_eq!(s.artists[0], ("A".into(), 900));
     assert_eq!(s.albums[1], ("Dos".into(), 200));
     Ok(())
