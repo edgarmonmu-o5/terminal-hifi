@@ -44,7 +44,7 @@ public sealed partial class MainWindow
         Immersive.Visibility=expanded?Visibility.Visible:Visibility.Collapsed;
         Surface();
         if(!expanded){
-            LargeArt.Source=null;
+            OldLarge.Source=LargeArt.Source=null;
             Verse.Items.Clear();
             hasLyrics=false;
         }
@@ -191,8 +191,9 @@ public sealed partial class MainWindow
         bool ctrl=(Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control)&Windows.UI.Core.CoreVirtualKeyStates.Down)!=0;
         if(ctrl&&k!=VirtualKey.C)return;
         if(focused is Slider or ComboBox&&k is not (VirtualKey.Escape or VirtualKey.F2 or VirtualKey.F11 or VirtualKey.F12 or VirtualKey.Space))return;
+        if(list is GridView&&k is VirtualKey.Enter or VirtualKey.Up or VirtualKey.Down or VirtualKey.Left or VirtualKey.Right or VirtualKey.Home or VirtualKey.End)return;
         int n=(int)k;bool files=page is "Explorador" or "Carpetas";
-        if(files&&n>=49&&n<=53){if(page=="Carpetas")Go("Explorador");LoadFolder(Core.Call(new{op="browser",bookmark=n-48}));}
+        if(files&&n>=49&&n<=53){bookmark=n-48;Go("Explorador");}
         else if(files&&k is VirtualKey.P or VirtualKey.Space)BrowserPlay(false);
         else if(files&&k==VirtualKey.E)BrowserPlay(true);
         else if(files&&k==VirtualKey.G)GotoPath();
@@ -223,7 +224,7 @@ public sealed partial class MainWindow
             case VirtualKey.Enter:chosen?.Open?.Invoke();break;
             case VirtualKey.Up:case VirtualKey.Down:case VirtualKey.J:case VirtualKey.K:case VirtualKey.PageUp:case VirtualKey.PageDown:case VirtualKey.Home:case VirtualKey.End:
                 if(list==null){Go("Cola");}
-                if(list!=null&&list.Items.Count>0){
+                if(list!=null&&list.Items.Count>0&&list.SelectionMode!=ListViewSelectionMode.None){
                     int delta=k switch{VirtualKey.PageUp=>-10,VirtualKey.PageDown=>10,VirtualKey.Home=>-list.Items.Count,VirtualKey.End=>list.Items.Count,VirtualKey.K or VirtualKey.Up=>-1,_=>1};
                     list.SelectedIndex=Math.Clamp(list.SelectedIndex+delta,0,list.Items.Count-1);list.ScrollIntoView(list.SelectedItem);
                 }break;

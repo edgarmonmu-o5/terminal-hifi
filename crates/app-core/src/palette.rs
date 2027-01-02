@@ -30,6 +30,8 @@ const HUES: usize = 36;
 pub(crate) fn extract(image: &RgbaImage) -> Option<Palette> {
     let mut bins = [Bin::default(); HUES];
     let mut neutral = Bin::default();
+    let mut shadows = Bin::default();
+    let mut total = 0;
     for &image::Rgba([r, g, b, a]) in image.pixels() {
         if a < 64 {
             continue;
@@ -37,8 +39,10 @@ pub(crate) fn extract(image: &RgbaImage) -> Option<Palette> {
         let rgb = [r, g, b];
         let top = r.max(g).max(b);
         let chroma = top - r.min(g).min(b);
-        // Black frames, lettering and paper backgrounds must not swamp a
-        // smaller colored illustration. Preserve a neutral monochrome cover.
+        total += u64::from(a);
+        if top < 42 && chroma < 22 {
+            shadows.add(rgb, u64::from(a));
+        }
         if top < 30 || chroma < 18 || chroma < top / 8 {
             neutral.add(rgb, u64::from(a));
             continue;
@@ -53,15 +57,22 @@ pub(crate) fn extract(image: &RgbaImage) -> Option<Palette> {
             4. + (rf - gf) / delta
         };
         let hue = ((sector * 6.).round() as i32).rem_euclid(HUES as i32) as usize;
-        let weight = u64::from(a) * (64 + u64::from(chroma.min(96)));
+        let weight = u64::from(a);
         // Overlapping windows keep nearby shades together, including reds
         // straddling the 0/360 degree boundary.
         for (offset, factor) in [(HUES - 2, 1), (HUES - 1, 3), (0, 4), (1, 3), (2, 1)] {
             bins[(hue + offset) % HUES].add(rgb, weight * factor);
         }
     }
+    if total > 0 && shadows.weight * 2 > total {
+        let dark = shadows.color();
+        return Some(Palette {
+            primary: dark,
+            secondary: dark,
+        });
+    }
     let first = (0..HUES).max_by_key(|&i| bins[i].weight)?;
-    if bins[first].weight <= neutral.weight * 4 {
+    if bins[first].weight <= neutral.weight * 2 {
         let gray = neutral.color();
         return (neutral.weight > 0).then_some(Palette {
             primary: gray,
@@ -81,6 +92,20 @@ pub(crate) fn extract(image: &RgbaImage) -> Option<Palette> {
 mod tests {
     use super::*;
     use image::Rgba;
+
+    #[test]
+    fn black_field_outweighs_bright_stripe() {
+        let img = RgbaImage::from_fn(100, 10, |x, _| {
+            Rgba(if x < 86 {
+                [4, 4, 6, 255]
+            } else {
+                [255, 115, 0, 255]
+            })
+        });
+        let p = extract(&img).unwrap();
+        assert_eq!(p.primary, [4, 4, 6]);
+        assert_eq!(p.secondary, p.primary);
+    }
 
     #[test]
     fn border_and_highlights_do_not_turn_burgundy_into_brown() {

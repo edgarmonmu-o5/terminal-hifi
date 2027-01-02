@@ -30,12 +30,15 @@ impl App {
         self.output.reading.as_ref().is_some_and(|r| r.muted)
     }
     pub(crate) fn write_level(&mut self, value: f32) -> bool {
-        let (Some(monitor), Some(r)) = (&self.output.monitor, &mut self.output.reading) else {
+        let Some(monitor) = &self.output.monitor else {
             return false;
         };
-        if r.level.is_none() {
-            return false;
-        }
+        // During a handoff do not create a second software gain which would
+        // abruptly return to unity as soon as the next reading arrives.
+        let Some(r) = self.output.reading.as_mut().filter(|r| r.level.is_some()) else {
+            self.status_message = "Esperando el control de volumen de Windows…".into();
+            return true;
+        };
         if self.opts.bit_perfect
             && !r.hardware
             && self.playback.as_ref().is_some_and(|p| !p.is_finished())
@@ -114,16 +117,6 @@ impl App {
             next.muted = prev.muted;
         }
         let switch = changed || next.fallback;
-        // Returning from a transient endpoint outage must not leave a second,
-        // hidden software attenuator in the shared PCM path.
-        if next.level.is_some()
-            && self.windows_endpoint()
-            && let Some(p) = &mut self.playback
-            && !p.negotiated().exclusive
-            && p.volume() != 1.0
-        {
-            let _ = p.set_volume(1.0);
-        }
         self.output.reading = Some(next);
         if switch || lost {
             // The new default can be a Bluetooth headset. Never carry an

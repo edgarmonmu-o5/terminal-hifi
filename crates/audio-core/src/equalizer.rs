@@ -285,6 +285,9 @@ pub(crate) struct Equalizer {
     fade: usize,
     remaining: usize,
     attenuation: f64,
+    hold: usize,
+    level: Option<f64>,
+    rise: f64,
     release: f64,
 }
 impl Equalizer {
@@ -299,7 +302,10 @@ impl Equalizer {
             fade: (rate as usize / 100).max(1),
             remaining: 0,
             attenuation: 1.,
-            release: 1. - (-1. / (0.08 * rate as f64)).exp(),
+            hold: 0,
+            level: None,
+            rise: 1. - (-1. / (0.035 * rate as f64)).exp(),
+            release: 1. - (-1. / (0.35 * rate as f64)).exp(),
         }
     }
     pub fn active(&self) -> bool {
@@ -330,10 +336,14 @@ impl Equalizer {
             self.current = next;
         }
     }
+    // Keep the envelope across blocks and gapless transitions. Even without
+    // a filter, ReplayGain and the resampler can exceed the PCM range.
+    pub fn needs_output(&mut self, gain: f64) -> bool {
+        let level = *self.level.get_or_insert(gain);
+        self.active() || gain != 1.0 || level != gain || self.attenuation < 1.0
+    }
     pub fn process(&mut self, buf: &mut [f64], gain: f64, protect: bool) {
-        if !self.active() {
-            return;
-        }
+        let mut level = *self.level.get_or_insert(gain);
         if let Some(f) = &mut self.fir {
             f.process(buf);
         }
@@ -349,16 +359,33 @@ impl Equalizer {
             } else {
                 self.current.frame(frame);
             }
-            let peak = frame.iter().map(|x| x.abs()).fold(0f64, f64::max);
-            // Limitador de picos de muestra enlazado para mantener la imagen estéreo.
+            // Reductions take effect immediately. Recover gain gradually,
+            // using one coefficient for every channel in a frame.
+            if gain <= level + 1e-8 {
+                level = gain;
+            } else {
+                level += (gain - level) * self.rise;
+            }
             if protect {
-                self.attenuation += (1. - self.attenuation) * self.release;
-                if peak * gain * self.attenuation > 0.999 {
-                    self.attenuation = 0.999 / (peak * gain);
+                let peak = frame.iter().map(|x| x.abs()).fold(0f64, f64::max) * level;
+                if self.hold > 0 {
+                    self.hold -= 1;
+                } else {
+                    self.attenuation += (1. - self.attenuation) * self.release;
+                    if self.attenuation > 1. - 1e-8 {
+                        self.attenuation = 1.;
+                    }
                 }
-                for x in frame {
-                    *x *= self.attenuation;
+                if peak * self.attenuation > 1. {
+                    self.attenuation = 0.999 / peak;
+                    self.hold = self.rate as usize / 20;
                 }
+            } else {
+                self.attenuation = 1.;
+                self.hold = 0;
+            }
+            for x in frame {
+                *x *= level * self.attenuation;
             }
             if self.remaining > 0 {
                 self.remaining -= 1;
@@ -367,6 +394,7 @@ impl Equalizer {
                 }
             }
         }
+        self.level = Some(level);
     }
 }
 
@@ -424,10 +452,29 @@ mod tests {
         let mut data = [1., -0.5, 0.].repeat(2048);
         eq.process(&mut data, 1.5, true);
         for frame in data.as_chunks::<3>().0 {
-            assert!((frame[0] * 1.5).abs() <= 1.);
+            assert!(frame[0].abs() <= 1.);
             assert_eq!(frame[1], -0.5 * frame[0]);
             assert_eq!(frame[2], 0.);
         }
+    }
+    #[test]
+    fn unfiltered_gain_and_resampler_peaks_are_linked_and_recover_gradually() {
+        let mut eq = Equalizer::new(48000, 2, Settings::default());
+        let mut first = [0.5, 0.25];
+        eq.process(&mut first, 0.25, true);
+        assert_eq!(first, [0.125, 0.0625]);
+        assert!(eq.needs_output(1.));
+        let mut step = [0.5, 0.25].repeat(12000);
+        eq.process(&mut step, 1., true);
+        assert!(step[0] < 0.126 && step[23998] > 0.49);
+        let mut peak = [1.3, -0.65];
+        eq.process(&mut peak, 1., true);
+        assert!(peak[0] <= 1. && peak[1] == -0.5 * peak[0]);
+        let mut after = [0.5, 0.25].repeat(2400);
+        eq.process(&mut after, 1., true);
+        assert!(after[4798] < 0.39);
+        eq.process(&mut after, 0., true);
+        assert!(after.iter().all(|v| *v == 0.));
     }
     #[test]
     fn transitions_and_filter_history_survive_block_boundaries() {

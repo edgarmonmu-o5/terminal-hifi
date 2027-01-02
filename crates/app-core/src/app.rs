@@ -84,7 +84,11 @@ impl App {
 
         let queue = build_queue_entries(expanded);
         let open_browser = queue.is_empty();
-        let browser = FileBrowser::new(open_browser, initial_hint.as_deref());
+        let browser = if opts.system_output {
+            FileBrowser::empty()
+        } else {
+            FileBrowser::new(open_browser, initial_hint.as_deref())
+        };
         let status_message = if open_browser {
             String::from(
                 "Explorador abierto: elige un archivo [Enter] o reproduce una carpeta completa [p]",

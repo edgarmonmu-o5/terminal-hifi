@@ -106,7 +106,7 @@ public sealed partial class MainWindow
             Add("Eliminar playlist…",async ()=>{if(await Ask("Eliminar playlist",r.Name,"Eliminar")&&Cmd($"delete {r.Id}"))Go(page);});
         }else if(r.Kind=="file"){
             Add("Abrir",Open);
-            Add("Agregar a la cola",()=>Run(new{op="append",paths=new[]{r.Detail}}));
+            Add("Agregar a la cola",()=>OpenPaths(new[]{r.Detail},true));
         }else return null;
         return menu;
     }

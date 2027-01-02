@@ -23,6 +23,9 @@ internal readonly record struct AlbumColors(Vector3 Canvas, Vector3 Glow, Vector
 
     internal static AlbumColors FromCover(Vector3 primary, Vector3 secondary)
     {
+        if(Math.Max(primary.X,Math.Max(primary.Y,primary.Z))<42 &&
+           Math.Max(primary.X,Math.Max(primary.Y,primary.Z))-Math.Min(primary.X,Math.Min(primary.Y,primary.Z))<22)
+            return new(new(2,2,3),new(23,23,25),new(11,11,13),new(231,231,235));
         Vector3 body = Shade(primary, 76) + new Vector3(5, 6, 9);
         Vector3 glow = Shade(primary, 111) + new Vector3(6, 6, 7);
         Vector3 lower = Shade(Vector3.Lerp(primary, secondary, .54f), 95) + new Vector3(7, 5, 4);

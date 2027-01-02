@@ -29,15 +29,19 @@ public sealed partial class MainWindow
         NowBit.Click+=(_,_)=>ChangeBit();
         Route.Click+=(_,_)=>ChooseOutput();
         TabNow.Click+=(_,_)=>Side(0);
-        TabQueue.Click+=(_,_)=>Side(1);
-        TabLyrics.Click+=(_,_)=>Side(2);
+        var views=new MenuFlyout();
+        Option(views,"Ahora suena",()=>Side(0));
+        Option(views,"Cola",()=>Side(1));
+        Option(views,"Letras",()=>Side(2));
+        TabNow.ContextFlyout=views;
+        ExpandArt.ContextFlyout=views;
         RecentTitle.Click+=(_,_)=>Go("Historial");
         RecentList.ItemClick+=(_,e)=>((MusicRow)e.ClickedItem).Open?.Invoke();
         SideQueue.DoubleTapped+=(_,_)=>{if(SideQueue.SelectedItem is MusicRow item)item.Open?.Invoke();};
         SideQueue.ContainerContentChanging+=LoadContainer;
         RecentList.ContainerContentChanging+=LoadContainer;
         CoverPane.SizeChanged+=(_,_)=>SizeCover();
-        View.SizeChanged+=(_,_)=>TrackLayout();
+        View.SizeChanged+=(_,_)=>{TrackLayout();SizeTiles();};
         Side(0);
     }
     void ChangeBit(){
@@ -75,7 +79,7 @@ public sealed partial class MainWindow
         TopBar.Visibility=Visible(!expanded);
         Rail.Visibility=Visible(rail);
         Pane.Width=new GridLength(rail?Math.Clamp(w*.158,174,261):0);
-        PlayerColumn.Width=new GridLength(compact?0:Math.Clamp(w*.209,253,348));
+        PlayerColumn.Width=new GridLength(compact?0:Math.Clamp(w*.218,253,412));
         Deck.Visibility=Visible(!expanded&&!compact);
         SmallDeck.Visibility=Visible(!expanded&&compact);
         SmallVolume.Visibility=Visible(w>=430);
@@ -97,7 +101,7 @@ public sealed partial class MainWindow
         TrackLayout();
     }
     void SizeCover(){
-        double side=Math.Max(36,Math.Floor(Math.Min(CoverPane.ActualWidth,(CoverPane.ActualHeight-118)/1.28)));
+        double side=Math.Max(36,Math.Floor(Math.Min(CoverPane.ActualWidth,(CoverPane.ActualHeight-118)/1.15)));
         ExpandArt.Width=ExpandArt.Height=side;
     }
     void TrackLayout(){
@@ -111,11 +115,7 @@ public sealed partial class MainWindow
         CoverPane.Visibility=Visible(index==0);
         SideQueue.Visibility=Visible(index==1);
         SideVerse.Visibility=Visible(index==2);
-        var tabs=new[]{TabNow,TabQueue,TabLyrics};
-        for(int i=0;i<tabs.Length;i++){
-            tabs[i].BorderBrush=i==index?Accent:Brush(Colors.Transparent);
-            tabs[i].Opacity=i==index?1:.72;
-        }
+        TabNow.Content=index switch{1=>"Cola   ×",2=>"Letras   ×",_=>"Ahora suena"};
         queueKey=sideKey="";
         RefreshSide();
     }

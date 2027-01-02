@@ -76,10 +76,7 @@ public sealed partial class MainWindow
         return box;
     }
     async Task Home(int rev){
-        Heading.Text="Memoria musical";
-        Primary("+ Carpeta de música",AddRoot);
-        Tool("Abrir archivos",()=>Go("Explorador"));
-        Tool("Historial",()=>Go("Historial"));
+        Heading.Text="";
         var data=await Core.Query(new{op="stats"});
         if(generation!=rev)return;
         var sheet=Sheet();
@@ -87,10 +84,10 @@ public sealed partial class MainWindow
         void Card(string title,string number,string glyph){
             var content=Stack(12);
             var label=Label(title,13,true);label.Opacity=.77;
-            content.Children.Add(label);content.Children.Add(Label(number,28,true));
-            var inside=new Grid{MinHeight=116};
+            content.Children.Add(label);content.Children.Add(Label(number,23,true));
+            var inside=new Grid{MinHeight=64};
             content.VerticalAlignment=VerticalAlignment.Center;
-            inside.Children.Add(new FontIcon{Glyph=glyph,FontSize=74,Opacity=.095,HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Bottom});
+            inside.Children.Add(new FontIcon{Glyph=glyph,FontSize=48,Opacity=.095,HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Bottom});
             inside.Children.Add(content);
             var card=new Border{Child=inside,CornerRadius=new CornerRadius(13),Padding=new Thickness(14,16,12,8),
                 Background=Brush(Ink(22,160,184,205)),BorderBrush=Brush(Ink(46,168,190,211)),BorderThickness=new Thickness(1)};
@@ -101,20 +98,62 @@ public sealed partial class MainWindow
         Card("Tiempo total",ListeningTime(data.GetProperty("total_ms").GetDouble()),"\uE823");
         Card("Pistas reproducidas",data.I("total_tracks").ToString("N0",Spanish),"\uE93C");
         Card("Artistas escuchados",data.I("total_artists").ToString("N0",Spanish),"\uE716");
-        metrics.MinWidth=610;
+        metrics.MinWidth=525;
         var cards=Pan(metrics);cards.HorizontalContentAlignment=HorizontalAlignment.Stretch;
-        sheet.Children.Add(cards);
+
         var summary=Label($"{data.S("active_days")} días con música     ·     Racha actual de {data.S("streak")} días",13);
         summary.Opacity=.8;
-        Section(sheet,"Tu actividad",summary,CalendarGrid(data),ButtonFor("Ver detalle por día",()=>Go("Actividad")));
-        var recent=Stack(5);
-        foreach(var x in Core.Get("history").EnumerateArray().Reverse().Take(5)){
-            var b=ButtonFor("▷    "+x.S("display_label"),()=>Replay(x));b.HorizontalAlignment=HorizontalAlignment.Stretch;b.HorizontalContentAlignment=HorizontalAlignment.Left;recent.Children.Add(b);
+        Section(sheet,"Tu actividad",cards,summary,CalendarGrid(data));
+        var fav=data.GetProperty("favourite");
+        if(fav.ValueKind==JsonValueKind.Object){
+            var art=new Image{Stretch=Stretch.UniformToFill};
+            var tile=new Grid{Width=150,Height=150,CornerRadius=new CornerRadius(10),Background=Brush(Ink(19,164,181,204))};
+            tile.Children.Add(new FontIcon{Glyph="\uE93C",FontSize=42,Opacity=.4});
+            tile.Children.Add(art);
+            int id=fav.I("id");
+            var button=new Button{Content=tile,Padding=new Thickness(0),CornerRadius=new CornerRadius(10),IsEnabled=id>0};
+            button.Click+=(_,_)=>{album=id;Go("Álbum");};
+            var row=new Grid{ColumnSpacing=22};
+            row.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
+            row.ColumnDefinitions.Add(new ColumnDefinition());
+            row.Children.Add(button);
+            var info=Stack(6);
+            info.VerticalAlignment=VerticalAlignment.Center;
+            var caption=Label("Álbum más escuchado",13,true);caption.Opacity=.7;
+            info.Children.Add(caption);
+            info.Children.Add(Label(fav.S("album"),25,true));
+            info.Children.Add(Label(fav.S("artist"),15));
+            info.Children.Add(Label(ListeningTime(fav.GetProperty("ms").GetDouble()),13));
+            Grid.SetColumn(info,1);row.Children.Add(info);
+            sheet.Children.Add(row);
+            if(fav.S("path")!="")_ = DisplayFavourite(art,fav.S("path"),rev);
         }
-        if(recent.Children.Count>0)Section(sheet,"Escuchado recientemente",recent);
-        foreach(var (field,title) in new[]{("artists","Artistas favoritos"),("albums","Álbumes más escuchados")}){
-            var top=data.GetProperty(field).EnumerateArray().Select(x=>x[0].ToString()+"    ·    "+ListeningTime(x[1].GetDouble()));
-            if(top.Any())Section(sheet,title,Label(string.Join("\n",top)));
+        var ranking=Stack(4);
+        int rank=0;
+        foreach(var song in data.GetProperty("songs").EnumerateArray()){
+            string path=song.S("path");
+            var row=new Grid{ColumnSpacing=12};
+            foreach(var width in new[]{new GridLength(24),new GridLength(1,GridUnitType.Star),GridLength.Auto})
+                row.ColumnDefinitions.Add(new ColumnDefinition{Width=width});
+            row.Children.Add(Label((++rank).ToString("00"),13));
+            string title=song.S("title");
+            if(title=="")title=System.IO.Path.GetFileNameWithoutExtension(path);
+            var text=Label(title+"   ·   "+song.S("artist"),14,true);
+            text.TextWrapping=TextWrapping.NoWrap;text.TextTrimming=TextTrimming.CharacterEllipsis;
+            Grid.SetColumn(text,1);row.Children.Add(text);
+            int count=song.I("plays");
+            var times=Label(count==1?"1 vez":$"{count:N0} veces",13);times.Opacity=.75;
+            Grid.SetColumn(times,2);row.Children.Add(times);
+            var item=new Button{Content=row,HorizontalContentAlignment=HorizontalAlignment.Stretch,HorizontalAlignment=HorizontalAlignment.Stretch,
+                BorderThickness=new Thickness(0),Background=Brush(Microsoft.UI.Colors.Transparent),Padding=new Thickness(6,10,6,10)};
+            item.Click+=(_,_)=>Replay(song);
+            ranking.Children.Add(item);
         }
+        if(rank==0)ranking.Children.Add(Label("Aquí aparecerán las canciones que escuches a partir de ahora.",14));
+        Section(sheet,"Canciones más escuchadas",ranking);
+    }
+    async Task DisplayFavourite(Image image,string path,int rev){
+        var source=await Art(path,true);
+        if(!closing&&generation==rev)image.Source=source;
     }
 }

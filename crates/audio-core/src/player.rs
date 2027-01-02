@@ -809,12 +809,14 @@ fn decode_thread_main(
                     rs.flush_to_f64(&mut f64_buf)?;
                     if !f64_buf.is_empty() {
                         let (total_gain, _) = compute_total_linear_gain(&dsp, &cur_rg);
-                        eq.process(&mut f64_buf, total_gain, dsp.prevent_clipping);
+                        if !dsp.bit_perfect {
+                            eq.process(&mut f64_buf, total_gain, dsp.prevent_clipping);
+                        }
                         out_buf.resize(f64_buf.len(), 0);
                         gain_proc.process_f64_to_i32(
                             &f64_buf,
                             &mut out_buf,
-                            total_gain,
+                            1.,
                             dsp.prevent_clipping,
                             valid_bits,
                         );
@@ -1012,9 +1014,9 @@ fn process_block(
         std::borrow::Cow::Owned(adapt_channels_i32(src_slice, src_ch, out_ch))
     };
 
-    let (total_gain, needs_gain) = compute_total_linear_gain(dsp, rg_tags);
+    let (total_gain, _) = compute_total_linear_gain(dsp, rg_tags);
 
-    if resampler.is_some() || (!dsp.bit_perfect && eq.active()) {
+    if resampler.is_some() || (!dsp.bit_perfect && eq.needs_output(total_gain)) {
         f64_buf.clear();
         if let Some(rs) = resampler {
             rs.process_i32_to_f64(&adapted, f64_buf)?;
@@ -1025,19 +1027,10 @@ fn process_block(
             eq.process(f64_buf, total_gain, dsp.prevent_clipping);
         }
         out_buf.resize(f64_buf.len(), 0);
-        gain_proc.process_f64_to_i32(
-            f64_buf,
-            out_buf,
-            total_gain,
-            dsp.prevent_clipping,
-            valid_bits,
-        );
+        gain_proc.process_f64_to_i32(f64_buf, out_buf, 1., dsp.prevent_clipping, valid_bits);
     } else {
         out_buf.clear();
         out_buf.extend_from_slice(&adapted);
-        if needs_gain {
-            gain_proc.process_i32_in_place(out_buf, total_gain, dsp.prevent_clipping, valid_bits);
-        }
     }
 
     Ok(())

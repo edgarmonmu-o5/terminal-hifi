@@ -13,3 +13,4 @@ pub mod queue;
 pub mod social;
 pub mod stats;
 pub mod system;
+mod null_sink;

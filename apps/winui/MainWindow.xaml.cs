@@ -16,8 +16,8 @@ public sealed partial class MainWindow : Window
     readonly float[] frame=new float[76], peak=new float[66], decay=new float[64];
     readonly Stopwatch wall=Stopwatch.StartNew();
     readonly DispatcherTimer timer=new(){Interval=TimeSpan.FromMilliseconds(1000.0/60)};
-    readonly string[] pages={"Inicio","Álbumes","Artistas","Canciones","Géneros","Carpetas","Colecciones","Playlists","Cola","Historial","Audio y DSP"};
-    readonly string[] icons={"\uE80F","\uE93C","\uE716","\uE8D6","\uE8EC","\uE8B7","\uE8F1","\uE90B","\uE8FD","\uE81C","\uE9E9"};
+    readonly string[] pages={"Inicio","Álbumes","Canciones","Géneros","Carpetas","Colecciones","Playlists","Cola","Historial","Audio y DSP"};
+    readonly string[] icons={"\uE80F","\uE93C","\uE8D6","\uE8EC","\uE8B7","\uE8F1","\uE90B","\uE8FD","\uE81C","\uE9E9"};
     string[] navPages=Array.Empty<string>();
     JsonElement state,config;
     string page="",previous="Inicio",currentPath="",entry="",notice="";
@@ -65,7 +65,7 @@ public sealed partial class MainWindow : Window
         try { Root.AllowDrop=true; }
         catch(System.Runtime.InteropServices.COMException) { Warn("Arrastrar archivos no está disponible en esta sesión."); }
         Root.DragOver+=(_,e)=>{if(e.DataView.Contains(StandardDataFormats.StorageItems))e.AcceptedOperation=DataPackageOperation.Copy;};
-        Root.Drop+=async (_,e)=>{if(!e.DataView.Contains(StandardDataFormats.StorageItems))return;try{var paths=(await e.DataView.GetStorageItemsAsync()).Select(i=>i.Path).ToArray();Run(new{op="open",paths});}catch(Exception ex){Warn(ex.Message);}};
+        Root.Drop+=async (_,e)=>{if(!e.DataView.Contains(StandardDataFormats.StorageItems))return;try{var paths=(await e.DataView.GetStorageItemsAsync()).Select(i=>i.Path).ToArray();OpenPaths(paths,false);}catch(Exception ex){Warn(ex.Message);}};
         Prev.Click+=(_,_)=>Cmd("prev");Next.Click+=(_,_)=>Cmd("next");Play.Click+=(_,_)=>Run(new{op="toggle"});
         Stop.Click+=(_,_)=>Cmd("stop");Mute.Click+=(_,_)=>Run(new{op="mute"});
         Mix.Click+=(_,_)=>Shuffle();Loop.Click+=(_,_)=>Repeat();
@@ -82,7 +82,7 @@ public sealed partial class MainWindow : Window
         Root.SizeChanged+=(_,_)=>LayoutShell();
         Root.Loaded+=(_,_)=>{
             var args=Environment.GetCommandLineArgs().Skip(1).Where(p=>File.Exists(p)||Directory.Exists(p)).ToArray();
-            if(args.Length>0)Run(new{op="open",paths=args});
+            if(args.Length>0)OpenPaths(args,false);
             App.Trace("Inicio");
             Go("Inicio");timer.Start();
             if(testing)Smoke();
@@ -94,20 +94,7 @@ public sealed partial class MainWindow : Window
     {
         try{
             var home=Environment.GetEnvironmentVariable("THFI_HOME")!;
-            var music=Directory.CreateDirectory(Path.Combine(home,"Música")).FullName;
-            Core.Cmd("root "+music);
-            Core.Cmd("mkdir "+Path.Combine(music,"Prueba 01"));
-            Core.Cmd("new Prueba");
-            Core.Cmd("new-collection Colección");
-            if(!Directory.Exists(Path.Combine(music,"Prueba 01"))||
-                (await Core.Query(new{op="lists"})).GetArrayLength()!=1||
-                (await Core.Query(new{op="collections"})).GetArrayLength()!=1)
-                throw new InvalidOperationException("Error de organización");
-            foreach(var name in pages.Concat(new[]{"Configuración","Ayuda","Reproducción","Paleta"})){
-                App.Trace(name);Go(name);await openingPage;await Task.Delay(220);
-                if(!Core.Poll(frame))throw new InvalidOperationException("Telemetría");
-            }
-            await CheckAppearance();
+            await Shoot();
             File.WriteAllText(Path.Combine(home,"smoke.ok"),"ABI 1");
         }catch(Exception e){App.Log(e);}
         Close();
@@ -178,7 +165,7 @@ public sealed partial class MainWindow : Window
     {
         state=Core.Get("state");
         string path=state.S("path");
-        if(path!=currentPath){currentPath=path;Cover.Source=null;LoadArt(path);}
+        UpdateArtwork(path);
         if(state.S("entry")!=entry){entry=state.S("entry");lyricsKey="";if(page=="Cola")Go("Cola");}
         SetPalette(ColorsFor(state,frame[70]!=0));
         Song.Text=state.S("title");Artist.Text=string.Join("  ·  ",new[]{state.S("artist"),state.S("album")}.Where(x=>x.Length>0));
@@ -193,15 +180,55 @@ public sealed partial class MainWindow : Window
         ToolTipService.SetToolTip(Mix,"Aleatorio · "+shuffle);ToolTipService.SetToolTip(Loop,"Repetir · "+repeat);
         Badge.Content=frame[73]==1?"●  BIT-PERFECT":state.B("bit")?"SIN VERIFICAR":"DSP 64";
         Badge.Foreground=frame[73]==1?Brush(dark?Colors.LightGreen:Colors.DarkGreen):Brush(dark?Colors.White:Colors.Black);
-        if(scan&&frame[75]==0&&page is "Inicio" or "Canciones" or "Álbumes" or "Artistas" or "Géneros" or "Carpetas")Go(page);
+        if(scan&&frame[75]==0&&page is "Inicio" or "Canciones" or "Álbumes" or "Géneros" or "Carpetas")Go(page);
         scan=frame[75]!=0;Status.Text=wall.Elapsed.TotalSeconds<until?notice:scan?"Actualizando biblioteca…":state.S("status");
         if(page=="Reproducción")UpdateAlbum();
     }
-    async void LoadArt(string path)
-    {
-        if(path=="")return;
-        var src=await Art(path,true);
-        if(!closing&&path==currentPath)Cover.Source=src;
+    string albumKey="";
+    int artworkVersion;
+    void UpdateArtwork(string path){
+        if(path==currentPath)return;
+        currentPath=path;
+        string key=state.I("albumId")>0?"#"+state.S("albumId"):
+            state.S("album").Length>0?Path.GetDirectoryName(path)+"|"+state.S("album"):path;
+        artworkVersion++;
+        if(key==albumKey&&Cover.Source!=null)return;
+        LoadArt(path,key,artworkVersion);
+    }
+    static void FadeCover(Image image,Image old,ImageSource? next){
+        var previous=image.Source;
+        if(previous==next)return;
+        old.Source=previous;
+        image.Source=next;
+        var visual=ElementCompositionPreview.GetElementVisual(image);
+        var fade=visual.Compositor.CreateScalarKeyFrameAnimation();
+        fade.InsertKeyFrame(0,0);fade.InsertKeyFrame(1,1);
+        fade.Duration=TimeSpan.FromMilliseconds(320);
+        visual.StartAnimation("Opacity",fade);
+        var under=ElementCompositionPreview.GetElementVisual(old);
+        var exit=under.Compositor.CreateScalarKeyFrameAnimation();
+        exit.InsertKeyFrame(0,1);exit.InsertKeyFrame(1,0);
+        exit.Duration=fade.Duration;
+        under.StartAnimation("Opacity",exit);
+    }
+    async void LoadArt(string path,string key,int version){
+        BitmapImage? src=null;
+        try{
+            if(path.Length!=0){
+                var value=await Core.Query(new{op="cover",text=path,large=true});
+                if(closing||version!=artworkVersion)return;
+                if(value.ValueKind==JsonValueKind.String){
+                    using var file=File.OpenRead(value.GetString()!);
+                    using var stream=file.AsRandomAccessStream();
+                    src=new BitmapImage();
+                    await src.SetSourceAsync(stream);
+                }
+            }
+        }catch{src=null;}
+        if(closing||version!=artworkVersion)return;
+        albumKey=key;
+        FadeCover(Cover,OldCover,src);
+        if(page=="Reproducción")FadeCover(LargeArt,OldLarge,src);
     }
     async Task<BitmapImage?> Art(string text,bool large=false)
     {

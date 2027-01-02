@@ -17,15 +17,15 @@
      </Border>
      <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
       <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-      <TextBlock Text="{Binding Detail}" Opacity=".68" FontSize="12" TextTrimming="CharacterEllipsis"/>
+      <TextBlock Text="{Binding Detail}" Opacity=".54" FontSize="12" TextTrimming="CharacterEllipsis"/>
      </StackPanel>
      <TextBlock Grid.Column="2" Text="{Binding End}" VerticalAlignment="Center" FontSize="12" Opacity=".75"/>
     </Grid>
    </DataTemplate>
    <DataTemplate x:Key="AlbumTile">
-    <Border CornerRadius="12" Background="#128C9CBD" BorderThickness="1" BorderBrush="#28B6C7DE" Padding="9" Margin="3,2,4,8">
-     <StackPanel Width="135" Spacing="3">
-      <Border Height="135" CornerRadius="8" Background="#23808080" Margin="0,0,0,6">
+    <Border CornerRadius="12" Background="Transparent" Padding="10" Margin="4,3,4,10">
+     <StackPanel Width="{Binding Side}" Spacing="5">
+      <Border Height="{Binding Side}" CornerRadius="11" Background="#23808080" Margin="0,0,0,6">
        <Grid><FontIcon Glyph="&#xE93C;" FontSize="36" Opacity=".38"/><Image Source="{Binding Art}" Stretch="UniformToFill"/></Grid>
       </Border>
       <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
@@ -126,15 +126,11 @@
    <Border x:Name="Deck" Grid.Column="2" Style="{StaticResource GlassCard}" Padding="16,12">
     <Grid RowSpacing="9">
      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-     <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="14">
-      <Button x:Name="TabNow" Style="{StaticResource SideTab}" Content="Ahora suena"/>
-      <Button x:Name="TabQueue" Style="{StaticResource SideTab}" Content="Cola"/>
-      <Button x:Name="TabLyrics" Style="{StaticResource SideTab}" Content="Letras"/>
-     </StackPanel>
+     <Button x:Name="TabNow" HorizontalAlignment="Center" Content="Ahora suena" FontWeight="SemiBold" FontSize="15" Background="Transparent" BorderThickness="0" ToolTipService.ToolTip="Clic derecho para ver la cola o la letra"/>
      <Grid Grid.Row="1" x:Name="CoverPane" RowSpacing="10">
-      <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="0.28*"/></Grid.RowDefinitions>
+      <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="0.15*"/></Grid.RowDefinitions>
       <Button x:Name="ExpandArt" Padding="0" BorderThickness="0" CornerRadius="13" HorizontalAlignment="Center" VerticalAlignment="Center" ToolTipService.ToolTip="Ampliar portada · F12">
-       <Grid><FontIcon Glyph="&#xE93C;" Opacity=".35" FontSize="62"/><Image x:Name="Cover" Stretch="UniformToFill"/></Grid>
+       <Grid><FontIcon Glyph="&#xE93C;" Opacity=".35" FontSize="62"/><Image x:Name="OldCover" Stretch="UniformToFill"/><Image x:Name="Cover" Stretch="UniformToFill"/></Grid>
       </Button>
       <StackPanel Grid.Row="1" Spacing="4">
        <TextBlock x:Name="Song" FontSize="21" FontWeight="SemiBold" TextAlignment="Center" TextTrimming="CharacterEllipsis" Text="Elige una pista"/>
@@ -210,7 +206,7 @@
       <Border CornerRadius="13" Background="#19000000" BorderThickness="1" BorderBrush="#20FFFFFF">
        <Grid>
         <FontIcon x:Name="ArtFallback" Glyph="&#xE93C;" FontSize="78" Opacity=".45" Foreground="White"/>
-        <Image x:Name="LargeArt" Stretch="Uniform" AutomationProperties.Name="Portada del álbum"/>
+        <Image x:Name="OldLarge" Stretch="Uniform"/><Image x:Name="LargeArt" Stretch="Uniform" AutomationProperties.Name="Portada del álbum"/>
        </Grid>
       </Border>
      </Grid>

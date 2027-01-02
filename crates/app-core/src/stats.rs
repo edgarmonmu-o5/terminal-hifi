@@ -7,6 +7,7 @@ pub struct Listening {
     last: u64,
     entry: Option<u64>,
     play: String,
+    source: Option<(i64, audio_core::Source)>,
     artist: String,
     album: String,
     remainder: u64,
@@ -52,8 +53,16 @@ impl App {
                 return;
             }
             let m = p.metadata();
+            s.source = self.queue.iter().find(|e| e.source.entry == id).map(|e| {
+                let mut source = e.source.clone();
+                source.title = Some(m.display_title(&e.path));
+                (e.track, source)
+            });
             s.artist = m.artist.or(m.album_artist).unwrap_or_default();
-            s.album = m.album.unwrap_or_default();
+            s.album = m
+                .album
+                .or_else(|| s.source.as_ref()?.1.album.clone())
+                .unwrap_or_default();
             s.entry = Some(id);
             s.play = format!("{}-{id}-{}", std::process::id(), now.as_nanos());
             s.remainder = 0;
@@ -86,12 +95,13 @@ impl Listening {
         self.end = end;
     }
     fn flush(&mut self, db: &music_library::Library) -> music_library::Result<()> {
-        db.listen(
+        db.log_play(
             self.end,
             self.pending,
             &self.play,
             &self.artist,
             &self.album,
+            self.source.as_ref().map(|(id, source)| (*id, source)),
         )?;
         self.pending = 0;
         Ok(())

@@ -6,11 +6,16 @@ fn walk(
     sheets: &mut Vec<PathBuf>,
 ) -> std::io::Result<()> {
     for item in fs::read_dir(dir)? {
-        let item = item?;
-        let kind = item.file_type()?;
+        let Ok(item) = item else {
+            continue;
+        };
+        let Ok(kind) = item.file_type() else {
+            continue;
+        };
         let path = item.path();
         if kind.is_dir() {
-            walk(&path, files, sheets)?;
+            // A protected or unreachable sibling should not hide the rest of a drive.
+            let _ = walk(&path, files, sheets);
         } else if kind.is_file() {
             if audio_core::is_supported_audio_path(&path) {
                 files.insert(path);

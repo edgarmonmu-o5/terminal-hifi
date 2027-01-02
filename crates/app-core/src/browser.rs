@@ -99,18 +99,23 @@ impl FileBrowser {
             })
             .or_else(default_start_dir);
 
-        let mut browser = Self {
-            is_open: open_initially,
-            current_dir: start_dir,
+        let mut browser = Self::empty();
+        browser.current_dir = start_dir;
+        browser.is_open = open_initially;
+        browser.refresh();
+        browser
+    }
+    pub(crate) fn empty() -> Self {
+        Self {
+            is_open: false,
+            current_dir: None,
             all_entries: Vec::new(),
             visible_indices: Vec::new(),
             selected: 0,
             input_mode: BrowserInputMode::Normal,
             active_filter: String::new(),
             error_msg: None,
-        };
-        browser.refresh();
-        browser
+        }
     }
 
     /// Indica si el modal del explorador está abierto actualmente.
@@ -247,14 +252,17 @@ impl FileBrowser {
                                 continue;
                             }
 
-                            if path.is_dir() {
+                            let Ok(kind) = entry.file_type() else {
+                                continue;
+                            };
+                            if kind.is_dir() || (kind.is_symlink() && path.is_dir()) {
                                 dirs.push(BrowserEntry {
                                     path: Some(path),
                                     name,
                                     badge: String::from("[CARPETA]"),
                                     kind: BrowserEntryKind::Directory,
                                 });
-                            } else if path.is_file() && is_supported_audio_path(&path) {
+                            } else if kind.is_file() && is_supported_audio_path(&path) {
                                 let ext = path
                                     .extension()
                                     .and_then(|e| e.to_str())
@@ -696,7 +704,11 @@ fn walk_dir_recursive(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(rd) = fs::read_dir(dir) else {
         return;
     };
-    let mut paths: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
+    let mut paths: Vec<PathBuf> = rd
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| !t.is_symlink()))
+        .map(|e| e.path())
+        .collect();
     paths.sort();
     for p in paths {
         if out.len() >= MAX_COLLECTED_TRACKS {
@@ -781,10 +793,13 @@ fn list_system_roots() -> Vec<BrowserEntry> {
     #[cfg(windows)]
     {
         let mut drives = Vec::new();
+        // Enumerate the drive mask without touching sleeping or offline shares.
+        // SAFETY: GetLogicalDrives takes no pointers.
+        let mask = unsafe { windows_sys::Win32::Storage::FileSystem::GetLogicalDrives() };
         for letter in b'A'..=b'Z' {
             let root = format!("{}:\\", letter as char);
             let p = PathBuf::from(&root);
-            if p.exists() {
+            if mask & (1 << (letter - b'A')) != 0 {
                 drives.push(BrowserEntry {
                     path: Some(p),
                     name: root,

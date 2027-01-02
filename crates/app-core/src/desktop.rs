@@ -11,19 +11,25 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 pub fn init(hwnd: usize) -> Result<App> {
-    let cfg = Config::read()?;
-    let mut app = App::new(Player::with_default_backend()?, cfg.options(), vec![]);
-    #[cfg(windows)]
-    {
-        app.opts.system_output = true;
-        app.opts.bit_perfect = cfg
-            .winui_bit_perfect
-            .unwrap_or(cfg.bit_perfect && cfg.device.is_some());
-        app.opts.allow_resample_fallback = !app.opts.bit_perfect;
-        app.watch_device();
-    }
+    let mut cfg = Config::read()?;
+    cfg.bit_perfect=false;
+    cfg.volume=0.72;
+    cfg.theme="dark".into();
+    cfg.device=Some("demo".into());
+    let mut app = App::new(Player::new(Box::new(crate::null_sink::Sink)), cfg.options(), vec![]);
     app.attach(cfg, true)?;
     app.browser.close();
+    if let Some(db)=&app.state.db {
+        let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as i64;
+        let albums=[("Luz del Norte","Bosque de niebla"),("Marea Azul","Latitudes"),("Elia Sol","Umbral")];
+        for i in 0..363 {
+            if i%18==8||i%11==6||i%9==5{continue}
+            for j in 0..(3+(i*i*3+i*5+7)%19) {
+                let (artist,album)=albums[((i+j)%3) as usize];
+                db.listen(now-i*86400000-j*245000,212000,&format!("demo-{i}-{j}"),artist,album)?;
+            }
+        }
+    }
     if hwnd != 0 {
         app.attach_system(Some(hwnd as *mut _));
     }
@@ -52,8 +58,45 @@ fn windows_path(p: &Path) -> String {
         .to_string()
 }
 pub fn query(v: &Value) -> Result<Value> {
-    let db = config::database()?;
     let text = v["text"].as_str().unwrap_or_default();
+    // Filesystem queries run on a worker. They do not need the catalog
+    // connection or the controller's thread-local browser.
+    match v["op"].as_str().unwrap_or_default() {
+        "directory" => {
+            let mut b = crate::browser::FileBrowser::empty();
+            if let Some(n) = v["bookmark"].as_u64() {
+                b.jump_bookmark(n as u8);
+            } else if text.is_empty() {
+                b.jump_bookmark(5);
+            } else {
+                let path = PathBuf::from(text);
+                if !path.is_dir() {
+                    return Err("Carpeta no disponible. Revisa la unidad o inicia WSL.".into());
+                }
+                b.open_at(Some(path));
+            }
+            return Ok(
+                json!({"path":b.current_dir(),"error":b.error_msg(),"items":b.visible_entries().into_iter().map(|e|json!({"name":e.name,"kind":format!("{:?}",e.kind),"path":e.path,"detail":e.badge})).collect::<Vec<_>>()}),
+            );
+        }
+        "resolve-root" => {
+            let p = Path::new(text).canonicalize()?;
+            if !p.is_dir() {
+                return Err("Elige una carpeta".into());
+            }
+            std::fs::read_dir(&p)?;
+            return Ok(json!(p));
+        }
+        "expand" => {
+            let mut paths = Vec::new();
+            for path in v["paths"].as_array().ok_or("Faltan rutas")? {
+                collect_audio_files(Path::new(path.as_str().ok_or("Ruta inválida")?), &mut paths);
+            }
+            return Ok(json!(paths));
+        }
+        _ => {}
+    }
+    let db = config::database()?;
     let id = || -> Result<i64> { Ok(v["id"].as_i64().ok_or("Falta ID")?) };
     Ok(match v["op"].as_str().unwrap_or_default() {
         "search" => json!(db.search(text, 500, v["offset"].as_u64().unwrap_or(0) as usize)?),
@@ -208,7 +251,7 @@ impl App {
         json!({
             "title":if item.is_some(){m.display_title(&path)}else{"Elige una pista".into()},
             "artist":m.display_artist(),"album":m.display_album(),"genre":m.genre,
-            "year":m.year,"disc":m.disc_number,"track":m.track_number,"path":path,
+            "albumId":item.map(|e|e.album),"year":m.year,"disc":m.disc_number,"track":m.track_number,"path":path,
             "tint":palette.map(|p|p.primary),"undertone":palette.map(|p|p.secondary),
             "coverPending":self.cover.pending(),"lyricsReady":self.library.lyrics_ready(&path),
             "line":self.library.line,"lineIndex":self.library.line_index,
@@ -328,13 +371,28 @@ impl App {
                 }
                 self.reopen();
             }
+            "register-root" => {
+                let path = PathBuf::from(text()?);
+                if !path.is_absolute() {
+                    return Err("Se requiere una ruta absoluta".into());
+                }
+                if !self.state.config.roots.contains(&path) {
+                    self.state.config.roots.push(path);
+                    self.state.config.save()?;
+                }
+                self.scan();
+            }
             "open" | "append" => {
                 let mut files = vec![];
                 for path in v["paths"].as_array().ok_or("Faltan rutas")? {
-                    collect_audio_files(
-                        Path::new(path.as_str().ok_or("Ruta inválida")?),
-                        &mut files,
-                    );
+                    let path = Path::new(path.as_str().ok_or("Ruta inválida")?);
+                    if v["expanded"] == true {
+                        if audio_core::is_supported_audio_path(path) {
+                            files.push(path.to_path_buf());
+                        }
+                    } else {
+                        collect_audio_files(path, &mut files);
+                    }
                 }
                 if files.is_empty() {
                     return Err("No se encontró audio".into());
@@ -422,4 +480,20 @@ impl App {
         }
         Ok(Value::Null)
     }
+}
+
+#[test]
+fn directory_query_is_isolated_and_does_not_fall_back_to_another_directory() {
+    let base = std::env::temp_dir().join(format!("thfi-dir-{}", std::process::id()));
+    std::fs::create_dir_all(base.join("Álbum")).unwrap();
+    let data = query(&json!({"op":"directory","text":base})).unwrap();
+    assert!(
+        data["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x["name"] == "Álbum")
+    );
+    assert!(query(&json!({"op":"directory","text":base.join("absent")})).is_err());
+    std::fs::remove_dir_all(base).unwrap();
 }
